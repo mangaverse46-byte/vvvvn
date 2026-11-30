@@ -4120,14 +4120,15 @@ async def handle_all_text(client,message):
             user_data[uid].pop('awaiting_merge_range', None)
             title = user_data[uid].get('title', 'مانجا')
             lm = await message.reply_text(translate_ui_text(uid,f"🧩 بدأ تجهيز ملف دمج الفصول\n📚 النطاق: {start_num:g} → {end_num:g}\n🔢 عدد الفصول: {count}\n⏳ يرجى الانتظار..."))
-            chapter_groups = []
             total_images = 0
             api = await asyncio.to_thread(get_source,src)
 
-            # Extract at most two chapters concurrently, preserving final chapter order.
+            # Extract two chapters concurrently and stream completed chapters
+            # to the PDF downloader in their original order.
             progress = {"done": 0, "ok": 0, "images": 0}
             extraction_failures = []
             extracted_groups = [None] * count
+            extraction_events = [asyncio.Event() for _ in range(count)]
             extraction_sem = asyncio.Semaphore(2)
             progress_lock = asyncio.Lock()
 
@@ -4154,6 +4155,7 @@ async def handle_all_text(client,message):
                         flush=True,
                     )
                 finally:
+                    extraction_events[index].set()
                     async with progress_lock:
                         progress["done"] += 1
                         if extracted_groups[index]:
@@ -4167,40 +4169,39 @@ async def handle_all_text(client,message):
                             )
                         )
 
-            await asyncio.gather(*(
-                extract_merge_chapter(index, chapter)
+            extraction_tasks = [
+                asyncio.create_task(extract_merge_chapter(index, chapter))
                 for index, chapter in enumerate(selected)
-            ))
-            chapter_groups = [group for group in extracted_groups if group]
-            total_images = sum(len(group) for group in chapter_groups)
+            ]
 
-            if extraction_failures:
-                refund_merge(uid, count)
-                details = "\n".join(
-                    f"• {chapter}: {error[:100]}"
-                    for chapter, error in extraction_failures[:3]
-                )
-                print(
-                    f"[Merge extraction] ABORTED user={uid} "
-                    f"failed={len(extraction_failures)}/{count}",
-                    flush=True,
-                )
-                await lm.edit_text(
-                    translate_ui_text(
-                        uid,
-                        "❌ تعذر استخراج جميع الفصول؛ لم يتم إنشاء ملف ناقص.\n"
-                        "تمت إعادة رصيد الدمج إلى حسابك.\n\n" + details
-                    ),
-                    parse_mode=None,
-                )
-                return
-
-            if len(chapter_groups) != count:
-                refund_merge(uid, count)
-                await lm.edit_text(
-                    translate_ui_text(uid, "❌ لم يتم استخراج جميع الفصول. تمت إعادة الرصيد.")
-                )
-                return
+            async def ordered_chapter_groups():
+                """Yield each extracted chapter as soon as its turn is ready."""
+                try:
+                    for index in range(count):
+                        await extraction_events[index].wait()
+                        group = extracted_groups[index]
+                        if not group:
+                            failed = next(
+                                (item for item in extraction_failures
+                                 if item[0] == str(
+                                     selected[index].get("display_text")
+                                     or selected[index].get("number")
+                                     or selected[index].get("title")
+                                     or index + 1
+                                 )),
+                                None,
+                            )
+                            reason = failed[1] if failed else "لم يتم استخراج روابط الصور"
+                            raise RuntimeError(
+                                f"فشل استخراج الفصل {index + 1}: {reason}"
+                            )
+                        yield group
+                    await asyncio.gather(*extraction_tasks)
+                finally:
+                    for task in extraction_tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*extraction_tasks, return_exceptions=True)
             async def update_merge_download_progress(current, total, completed):
                 percent = min(100, int(completed * 100 / max(1, total)))
                 filled = min(10, percent // 10)
@@ -4210,24 +4211,31 @@ async def handle_all_text(client,message):
                 else:
                     status = f"⬇️ جاري تنزيل صور الفصل {current} من {total}"
                 try:
-                    await lm.edit_text(
-                        translate_ui_text(
-                            uid,
-                            f"🧩 تجهيز ملف الفصول المدمجة\n{status}\n\n{bar} {percent}%\n📚 الفصول المكتملة: {completed}/{total}"
+                    async with progress_lock:
+                        await lm.edit_text(
+                            translate_ui_text(
+                                uid,
+                                f"🧩 تجهيز ملف الفصول المدمجة\n{status}\n\n{bar} {percent}%"
+                                f"\n🔎 استخراج الفصول: {progress['done']}/{count}"
+                                f"\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
+                            )
                         )
-                    )
                 except Exception:
                     pass
 
-            # Download chapters sequentially; images within each chapter stay parallel.
+            # Image downloads start as soon as the next chapter's URLs are ready,
+            # while the following chapters continue extracting in the background.
             try:
                 buf = await download_images_parallel(
-                    chapter_groups, client=client, concurrency=8,
+                    ordered_chapter_groups(), client=client, concurrency=8,
                     progress_callback=update_merge_download_progress,
+                    expected_chapters=count,
                 )
+                total_images = progress["images"]
             except Exception as pdf_error:
+                total_images = progress["images"]
                 print(
-                    f"[Merge PDF] FAILED user={uid} chapters={count} "
+                    f"[Merge pipeline] FAILED user={uid} chapters={count} "
                     f"images={total_images} error={type(pdf_error).__name__}: {pdf_error}",
                     flush=True,
                 )
