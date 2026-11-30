@@ -1123,8 +1123,8 @@ def translate_ui_text(uid, value):
         "⭐ المفضلات لمشتركي VIP فقط": "⭐ Favorites are available to VIP members only.",
         "🔥 أحدث الفصول في المصدر المحدد:": "🔥 Latest chapters from the selected source:",
         "📚 اختر مصدر أحدث الفصول:": "📚 Choose a source for the latest chapters:",
-        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently enabled in the engine.",
-        "❌ تعذر الاتصال حالياً:": "❌ Could not connect to the manga engine:",
+        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently available.",
+        "❌ تعذر الاتصال حالياً:": "❌ Could not connect right now:",
         "🔍 اكتب اسم المانجا بعد الأمر، مثال:": "🔍 Enter a manga title after the command. Example:",
         "❌ ملغى": "❌ Cancelled.",
         "ℹ️ لا شيء قيد التنفيذ": "ℹ️ Nothing is currently in progress.",
@@ -1352,7 +1352,7 @@ def translate_ui_text(uid, value):
         "📚 النطاق:": "📚 Range:",
         "🔢 عدد الفصول:": "🔢 Number of chapters:",
         "⏳ يرجى الانتظار...": "⏳ Please wait...",
-        "❌ تعذر تحميل صور هذا الفصل حالياً.": "❌ The engine could not extract the chapter images.",
+        "❌ تعذر تحميل صور هذا الفصل حالياً.": "❌ Could not retrieve this chapter’s images right now.",
         "❌ فشل تجهيز ملف دمج الفصول.": "❌ Failed to create the merged chapter file.",
         "تمت إعادة الرصيد إلى حسابك.": "Your credits have been refunded.",
         "🧩 ملف مدمج": "🧩 Merged file",
@@ -1421,7 +1421,7 @@ def translate_ui_text(uid, value):
         "🔍 اختر المصدر للبحث عن:": "🔍 Choose a source to search:",
         "🔍 اكتب اسم المانجا بعد الأمر، مثال:": "🔍 Enter the manga name after the command. Example:",
         "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently enabled.",
-        "❌ تعذر الاتصال حالياً:": "❌ Could not connect to the manga engine:",
+        "❌ تعذر الاتصال حالياً:": "❌ Could not connect right now:",
         "❌ إغلاق": "❌ Close",
         "❌ إلغاء": "❌ Cancel",
         "❌ ملغى": "❌ Cancelled",
@@ -1574,8 +1574,8 @@ def translate_ui_text(uid, value):
         "⚠️ اشترك في جميع القنوات أولاً": "⚠️ Please join all required channels first.",
         "تم التحقق!": "Verified!",
         "🔍 اختر المصدر للبحث عن:": "🔍 Choose a source to search:",
-        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently enabled in the engine.",
-        "❌ تعذر الاتصال حالياً:": "❌ Could not connect to the manga engine:",
+        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently available.",
+        "❌ تعذر الاتصال حالياً:": "❌ Could not connect right now:",
         "❌ لا نتائج أو المصدر غير متاح": "❌ No results or the source is unavailable.",
         "❌ لا توجد فصول.": "❌ No chapters are available.",
         "❌ تعذر جلب معلومات المانجا.": "❌ Could not retrieve manga information.",
@@ -3404,7 +3404,7 @@ async def unified_callback(client,callback):
                 kb=InlineKeyboardMarkup([[InlineKeyboardButton("🔗 Share" if get_user_language(uid)=="en" else "🔗 مشاركة",callback_data="share_referral"), InlineKeyboardButton("👑 VIP",callback_data="vip_upgrade")],[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
                 await msg.reply_text(translate_ui_text(uid, "❌ لا يوجد رصيد\n\nادعُ صديقاً 🔗"),reply_markup=kb); return
             await callback.answer("⏳")
-            lt = f"⏳ جاري تحميل الفصل {disp}...\n🔎 جاري استخراج صور الفصل من المحرك..."
+            lt = f"⏳ جاري تحميل الفصل {disp}...\n🔎 جاري استخراج صور الفصل..."
             if rem>=0: lt += f"\n📊 المتبقي: {rem}"
             lm=await msg.reply_text(translate_ui_text(uid,lt))
             image_progress_state = {"last_update": 0}
