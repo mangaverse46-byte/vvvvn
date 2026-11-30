@@ -4223,6 +4223,69 @@ async def handle_all_text(client,message):
                 except Exception:
                     pass
 
+            # Show the transition immediately; the chapter progress callback is
+            # invoked only after the first chapter group reaches the downloader.
+            merge_pipeline_started = time.monotonic()
+            merge_first_progress_logged = False
+            merge_first_image_logged = False
+
+            await lm.edit_text(
+                translate_ui_text(
+                    uid,
+                    "⏳ اكتمل استخراج روابط الفصول، جاري بدء تنزيل الصور وتجهيز PDF..."
+                )
+            )
+            print(
+                f"[Merge pipeline] START user={uid} chapters={count} "
+                f"extracted={progress['done']}/{count} images={progress['images']}",
+                flush=True,
+            )
+
+            async def log_merge_image_progress(done, total):
+                nonlocal merge_first_image_logged
+                if not merge_first_image_logged:
+                    merge_first_image_logged = True
+                    print(
+                        f"[Merge pipeline] FIRST_IMAGE_RESULT user={uid} "
+                        f"elapsed={time.monotonic() - merge_pipeline_started:.2f}s "
+                        f"chapter_images={total}",
+                        flush=True,
+                    )
+
+            async def update_merge_download_progress(current, total, completed):
+                nonlocal merge_first_progress_logged
+                if not merge_first_progress_logged:
+                    merge_first_progress_logged = True
+                    print(
+                        f"[Merge pipeline] FIRST_CHAPTER_PROGRESS user={uid} "
+                        f"elapsed={time.monotonic() - merge_pipeline_started:.2f}s "
+                        f"chapter={current}/{total}",
+                        flush=True,
+                    )
+                percent = min(100, int(completed * 100 / max(1, total)))
+                filled = min(10, percent // 10)
+                bar = "▰" * filled + "▱" * (10 - filled)
+                if completed >= total:
+                    status = "✅ اكتمل تنزيل جميع الفصول"
+                else:
+                    status = f"⬇️ جاري تنزيل صور الفصل {current} من {total}"
+                try:
+                    async with progress_lock:
+                        await lm.edit_text(
+                            translate_ui_text(
+                                uid,
+                                f"🧩 تجهيز ملف الفصول المدمجة\\n{status}\\n\\n{bar} {percent}%"
+                                f"\\n🔎 استخراج الفصول: {progress['done']}/{count}"
+                                f"\\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
+                            )
+                        )
+                except Exception as exc:
+                    print(
+                        f"[Merge progress] Telegram edit failed user={uid} "
+                        f"error={type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+
             # Image downloads start as soon as the next chapter's URLs are ready,
             # while the following chapters continue extracting in the background.
             pipeline_error = None
@@ -4230,6 +4293,7 @@ async def handle_all_text(client,message):
                 buf = await download_images_parallel(
                     ordered_chapter_groups(), client=client, concurrency=8,
                     progress_callback=update_merge_download_progress,
+                    image_progress_callback=log_merge_image_progress,
                     expected_chapters=count,
                 )
                 total_images = progress["images"]
