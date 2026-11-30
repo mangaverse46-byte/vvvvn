@@ -3518,11 +3518,11 @@ async def unified_callback(client,callback):
         try:
             api=await asyncio.to_thread(get_source,src)
             res=await asyncio.to_thread(api.search,q)
-        except Exception as e:
-            error_text = str(e).replace("\\n", " ")[:220]
+        except Exception:
+            # Keep internal API/provider errors out of the user-facing bot message.
             await client.send_message(
                 cid,
-                translate_ui_text(uid, f"❌ تعذر تنفيذ البحث في هذا المصدر.\\nالسبب: {error_text}"),
+                translate_ui_text(uid, "❌ هذا المصدر غير متاح حالياً. جرّب مصدراً آخر أو أعد المحاولة لاحقاً."),
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 بحث جديد", callback_data="main_search")]])
             )
             return
