@@ -4161,13 +4161,16 @@ async def handle_all_text(client,message):
                         if extracted_groups[index]:
                             progress["ok"] += 1
                             progress["images"] += len(extracted_groups[index])
-                        await lm.edit_text(
-                            translate_ui_text(
-                                uid,
-                                f"🧩 استخراج الفصول\n📚 المكتمل: {progress['done']}/{count}"
-                                f"\n✅ الناجح: {progress['ok']}\n🖼️ الصور المستخرجة: {progress['images']}"
+                        try:
+                            await lm.edit_text(
+                                translate_ui_text(
+                                    uid,
+                                    f"🧩 استخراج الفصول\n📚 المكتمل: {progress['done']}/{count}"
+                                    f"\n✅ الناجح: {progress['ok']}\n🖼️ الصور المستخرجة: {progress['images']}"
+                                )
                             )
-                        )
+                        except Exception:
+                            pass
 
             extraction_tasks = [
                 asyncio.create_task(extract_merge_chapter(index, chapter))
@@ -4225,6 +4228,7 @@ async def handle_all_text(client,message):
 
             # Image downloads start as soon as the next chapter's URLs are ready,
             # while the following chapters continue extracting in the background.
+            pipeline_error = None
             try:
                 buf = await download_images_parallel(
                     ordered_chapter_groups(), client=client, concurrency=8,
@@ -4233,6 +4237,7 @@ async def handle_all_text(client,message):
                 )
                 total_images = progress["images"]
             except Exception as pdf_error:
+                pipeline_error = str(pdf_error)
                 total_images = progress["images"]
                 print(
                     f"[Merge pipeline] FAILED user={uid} chapters={count} "
@@ -4242,7 +4247,15 @@ async def handle_all_text(client,message):
                 buf = None
             if not buf:
                 refund_merge(uid, count)
-                await lm.edit_text(translate_ui_text(uid,"❌ فشل تجهيز ملف دمج الفصول.\nتمت إعادة الرصيد إلى حسابك."))
+                detail = ("\n" + pipeline_error[:180]) if pipeline_error else ""
+                await lm.edit_text(
+                    translate_ui_text(
+                        uid,
+                        "❌ فشل تجهيز ملف دمج الفصول.\nتمت إعادة الرصيد إلى حسابك."
+                        + detail
+                    ),
+                    parse_mode=None,
+                )
                 return
             await lm.edit_text(
                 translate_ui_text(uid,"📤 يتم إرسال الملف إلى تيليجرام...\n\n") +
