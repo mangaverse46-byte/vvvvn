@@ -997,7 +997,9 @@ def _init_db():
                      ("channel_message_id","INTEGER DEFAULT NULL"),("post_enabled","INTEGER DEFAULT 0"),
                      ("post_interval_hours","INTEGER DEFAULT 2"),("next_post_at","REAL DEFAULT 0"),
                      ("delete_scheduled_at","REAL DEFAULT 0"),("post_mode","TEXT DEFAULT 'auto'")]:
-        if col not in gift_cols: c.execute(f"ALTER TABLE gift_links ADD COLUMN {col} {ddl}")    c.commit()_init_db()
+        if col not in gift_cols: c.execute(f"ALTER TABLE gift_links ADD COLUMN {col} {ddl}")
+    c.commit()
+_init_db()
 
 REQUIRED_TABLES = {'users','settings','favorites','daily_usage','vip_users','referrals','bots','admins','banned','download_stats','fav_settings','gift_links','gift_claims'}
 def _validate_db_file(path):
@@ -1043,7 +1045,8 @@ for k, v in DEFAULTS.items():
 # Migrate the former built-in caption once, while preserving custom admin captions.
 if settings.get("single_caption") == "[ Ch {chapter} ] {title}\n@T7T0K_bot":
     settings["single_caption"] = DEFAULTS["single_caption"]
-save_settings()# Restore the previously discovered button catalog after a bot restart.
+save_settings()
+# Restore the previously discovered button catalog after a bot restart.
 BUTTON_CATALOG.update(settings.get("button_catalog", {}))
 NEW_SINGLE_CAPTION = DEFAULTS["single_caption"]
 
@@ -1996,7 +1999,9 @@ def claim_gift(code, uid):
         c.execute("INSERT OR IGNORE INTO gift_claims (code, uid, claimed_at) VALUES (?,?,?)", (code, uid, time.time()))
         c.execute("UPDATE gift_links SET used_count = used_count + 1 WHERE code=?", (code,)); c.commit()
     link = get_gift_link(code); return 'ok', link
-async def delete_gift_channel_msg(client, channel_id, message_id):    if not channel_id or not message_id: return
+
+async def delete_gift_channel_msg(client, channel_id, message_id):
+    if not channel_id or not message_id: return
     try: await client.delete_messages(channel_id, message_id)
     except Exception as e:  pass
 
@@ -2040,7 +2045,8 @@ async def publish_gift_now(client, admin_uid, code):
             await client.send_message(admin_uid,
                 f"🎁 رابط هدية جديد\n\n🔗 {url}\n\n"
                 f"📖 فردي: {link['single_amount']}\n🧩 دمج: {link['merge_amount']}\n"
-                f"👥 حد: {link['max_users']}\n"                f"⏰ ينتهي: {time.strftime('%Y-%m-%d %H:%M', time.localtime(link['expires_at']))}\n\n"
+                f"👥 حد: {link['max_users']}\n"
+                f"⏰ ينتهي: {time.strftime('%Y-%m-%d %H:%M', time.localtime(link['expires_at']))}\n\n"
                 f"💡 انسخ الرابط وانشره:",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("📤 مشاركة", url=f"https://t.me/share/url?url={quote(url)}&text={quote('🎁 هدية!')}")],
@@ -2993,9 +2999,11 @@ async def unified_callback(client,callback):
     if data.startswith("complaint_reply_"):
         if not is_admin_any(uid):
             await callback.answer("⛔ غير مصرح", show_alert=True); return
-        try:            target_uid = int(data.rsplit("_", 1)[1])
+        try:
+            target_uid = int(data.rsplit("_", 1)[1])
         except (TypeError, ValueError):
-            await callback.answer("⚠️ مستخدم غير صالح", show_alert=True); return        user_data[uid] = {"awaiting_complaint_reply": target_uid}
+            await callback.answer("⚠️ مستخدم غير صالح", show_alert=True); return
+        user_data[uid] = {"awaiting_complaint_reply": target_uid}
         await msg.reply_text(
             f"✍️ اكتب ردك للمستخدم {target_uid}.\nسيتم إرساله إليه مباشرة.\n\nللإلغاء أرسل /cancel"
         )
@@ -3037,7 +3045,8 @@ async def unified_callback(client,callback):
     if data=="fav_list":
         if not is_vip(uid):
             await callback.answer(translate_ui_text(uid,"VIP فقط 👑"), show_alert=True)
-            try: await msg.delete()            except: pass
+            try: await msg.delete()
+            except: pass
             try:
                 o=await client.get_chat(OWNER_ID); au=o.username
             except: au=None
@@ -3991,10 +4000,12 @@ async def handle_all_text(client,message):
 
     if user_data.get(uid, {}).pop("awaiting_search_query", False):
         query = (message.text or "").strip()
-        if not query:            user_data.setdefault(uid, {})["awaiting_search_query"] = True
+        if not query:
+            user_data.setdefault(uid, {})["awaiting_search_query"] = True
             await message.reply_text(translate_ui_text(uid, "⚠️ أرسل اسم مانجا صحيحاً للبحث."))
             return
-        await search_cmd(client, message, query_override=query)        return
+        await search_cmd(client, message, query_override=query)
+        return
 
     reply_target = user_data.get(uid, {}).get("awaiting_complaint_reply")
     if reply_target is not None:
@@ -4034,7 +4045,8 @@ async def handle_all_text(client,message):
         ]])
         admin_ids = list(dict.fromkeys([OWNER_ID] + get_all_added_admins()))
         delivered = 0
-        for admin_id in admin_ids:            try:
+        for admin_id in admin_ids:
+            try:
                 await client.send_message(
                     int(admin_id), complaint_text, reply_markup=reply_kb, parse_mode=None
                 )
@@ -4081,8 +4093,7 @@ async def handle_all_text(client,message):
             total_images = 0
             api = await asyncio.to_thread(get_source,src)
 
-            # Extract at most two chapters concurrently. Keep result slots indexed so
-            # the final PDF always follows the user's chapter order.
+            # Extract at most two chapters concurrently, preserving final chapter order.
             progress = {"done": 0, "ok": 0, "images": 0}
             extraction_failures = []
             extracted_groups = [None] * count
