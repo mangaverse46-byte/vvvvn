@@ -4128,14 +4128,14 @@ async def handle_all_text(client,message):
             total_images = 0
             api = await asyncio.to_thread(get_source,src)
 
-            # Extract all selected chapters concurrently, then stream them
+            # Extract two chapters concurrently and stream completed chapters
             # to the PDF downloader in their original order.
             progress = {"done": 0, "ok": 0, "images": 0}
             extraction_failures = []
             extraction_errors = [None] * count
             extracted_groups = [None] * count
             extraction_events = [asyncio.Event() for _ in range(count)]
-            extraction_sem = asyncio.Semaphore(max(1, count))
+            extraction_sem = asyncio.Semaphore(2)
             progress_lock = asyncio.Lock()
 
             await lm.edit_text(
@@ -4228,7 +4228,7 @@ async def handle_all_text(client,message):
             pipeline_error = None
             try:
                 buf = await download_images_parallel(
-                    ordered_chapter_groups(), client=client, concurrency=4,
+                    ordered_chapter_groups(), client=client, concurrency=8,
                     progress_callback=update_merge_download_progress,
                     expected_chapters=count,
                 )
