@@ -4228,9 +4228,9 @@ async def handle_all_text(client,message):
                         await lm.edit_text(
                             translate_ui_text(
                                 uid,
-                                f"🧩 تجهيز ملف الفصول المدمجة\\n{status}\\n\\n{bar} {percent}%"
-                                f"\\n🔎 استخراج الفصول: {progress['done']}/{count}"
-                                f"\\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
+                                f"🧩 تجهيز ملف الفصول المدمجة\n{status}\n\n{bar} {percent}%"
+                                f"\n🔎 استخراج الفصول: {progress['done']}/{count}"
+                                f"\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
                             )
                         )
                 except Exception:
@@ -4243,18 +4243,12 @@ async def handle_all_text(client,message):
                 buf = await download_images_parallel(
                     ordered_chapter_groups(), client=client, concurrency=8,
                     progress_callback=update_merge_download_progress,
-                    image_progress_callback=log_merge_image_progress,
                     expected_chapters=count,
                 )
                 total_images = progress["images"]
             except Exception as pdf_error:
                 pipeline_error = str(pdf_error)
                 total_images = progress["images"]
-                print(
-                    f"[Merge pipeline] FAILED user={uid} chapters={count} "
-                    f"images={total_images} error={type(pdf_error).__name__}: {pdf_error}",
-                    flush=True,
-                )
                 buf = None
             if not buf:
                 refund_merge(uid, count)
