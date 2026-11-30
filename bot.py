@@ -997,8 +997,7 @@ def _init_db():
                      ("channel_message_id","INTEGER DEFAULT NULL"),("post_enabled","INTEGER DEFAULT 0"),
                      ("post_interval_hours","INTEGER DEFAULT 2"),("next_post_at","REAL DEFAULT 0"),
                      ("delete_scheduled_at","REAL DEFAULT 0"),("post_mode","TEXT DEFAULT 'auto'")]:
-        if col not in gift_cols: c.execute(f"ALTER TABLE gift_links ADD COLUMN {col} {ddl}")    c.commit()
-_init_db()
+        if col not in gift_cols: c.execute(f"ALTER TABLE gift_links ADD COLUMN {col} {ddl}")    c.commit()_init_db()
 
 REQUIRED_TABLES = {'users','settings','favorites','daily_usage','vip_users','referrals','bots','admins','banned','download_stats','fav_settings','gift_links','gift_claims'}
 def _validate_db_file(path):
@@ -1997,8 +1996,7 @@ def claim_gift(code, uid):
         c.execute("INSERT OR IGNORE INTO gift_claims (code, uid, claimed_at) VALUES (?,?,?)", (code, uid, time.time()))
         c.execute("UPDATE gift_links SET used_count = used_count + 1 WHERE code=?", (code,)); c.commit()
     link = get_gift_link(code); return 'ok', link
-async def delete_gift_channel_msg(client, channel_id, message_id):
-    if not channel_id or not message_id: return
+async def delete_gift_channel_msg(client, channel_id, message_id):    if not channel_id or not message_id: return
     try: await client.delete_messages(channel_id, message_id)
     except Exception as e:  pass
 
@@ -2494,7 +2492,7 @@ async def _show_manga_by_deeplink(client, cid, uid, src_short, ident):
             await client.send_message(cid, translate_ui_text(uid, "❌ لا توجد فصول.")); return
         title = clean_manga_title(info.get("name") or info.get("title") or "Manga", manga_url)
         async def pdf(ch, progress=None):
-            urls = await asyncio.to_thread(api.get_chapter_images, ch)
+            urls = await api.get_chapter_images_async(ch)
             result = await download_images_parallel(
                 urls, client=client, image_progress_callback=progress
             )
@@ -2997,8 +2995,7 @@ async def unified_callback(client,callback):
             await callback.answer("⛔ غير مصرح", show_alert=True); return
         try:            target_uid = int(data.rsplit("_", 1)[1])
         except (TypeError, ValueError):
-            await callback.answer("⚠️ مستخدم غير صالح", show_alert=True); return
-        user_data[uid] = {"awaiting_complaint_reply": target_uid}
+            await callback.answer("⚠️ مستخدم غير صالح", show_alert=True); return        user_data[uid] = {"awaiting_complaint_reply": target_uid}
         await msg.reply_text(
             f"✍️ اكتب ردك للمستخدم {target_uid}.\nسيتم إرساله إليه مباشرة.\n\nللإلغاء أرسل /cancel"
         )
@@ -3321,7 +3318,7 @@ async def unified_callback(client,callback):
             d=(info.get("description") or "")[:300]
             cover=info.get("cover_url")
             async def pdf(ch,_api=api,_c=client,progress=None):
-                urls=await asyncio.to_thread(_api.get_chapter_images,ch)
+                urls=await _api.get_chapter_images_async(ch)
                 result = await download_images_parallel(
                     urls, client=_c, image_progress_callback=progress
                 )
@@ -3997,8 +3994,7 @@ async def handle_all_text(client,message):
         if not query:            user_data.setdefault(uid, {})["awaiting_search_query"] = True
             await message.reply_text(translate_ui_text(uid, "⚠️ أرسل اسم مانجا صحيحاً للبحث."))
             return
-        await search_cmd(client, message, query_override=query)
-        return
+        await search_cmd(client, message, query_override=query)        return
 
     reply_target = user_data.get(uid, {}).get("awaiting_complaint_reply")
     if reply_target is not None:
