@@ -510,21 +510,28 @@ async def _get_cached_bdf_cover(client):
     except Exception:
         return None
 
-async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4, progress_callback=None, image_progress_callback=None):
+async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4, progress_callback=None, image_progress_callback=None, expected_chapters=None):
     """Download every requested page and assemble a complete PDF; never silently omit pages."""
     import aiohttp
     import img2pdf
 
-    if urls and isinstance(urls[0], (list, tuple)):
-        chapter_groups = [list(group) for group in urls if group]
+    streaming_groups = hasattr(urls, "__aiter__")
+    if streaming_groups:
+        chapter_groups = None
+        expected_images = 0
+        chapter_total = max(1, int(expected_chapters or 1))
     else:
-        chapter_groups = [list(urls or [])]
+        if urls and isinstance(urls[0], (list, tuple)):
+            chapter_groups = [list(group) for group in urls if group]
+        else:
+            chapter_groups = [list(urls or [])]
 
-    chapter_groups = [[str(url) for url in group if url] for group in chapter_groups]
-    chapter_groups = [group for group in chapter_groups if group]
-    expected_images = sum(len(group) for group in chapter_groups)
-    if not expected_images:
-        raise RuntimeError("لم يتم توفير أي روابط صور لإنشاء PDF")
+        chapter_groups = [[str(url) for url in group if url] for group in chapter_groups]
+        chapter_groups = [group for group in chapter_groups if group]
+        expected_images = sum(len(group) for group in chapter_groups)
+        chapter_total = len(chapter_groups)
+        if not expected_images:
+            raise RuntimeError("لم يتم توفير أي روابط صور لإنشاء PDF")
 
     timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
     request_headers = dict(headers or {})
@@ -605,9 +612,19 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
                 flush=True,
             )
 
-        for chapter_index, chapter_urls in enumerate(chapter_groups, start=1):
+        if streaming_groups:
+            chapter_iterator = urls.__aiter__()
+        else:
+            chapter_iterator = None
+
+        async def download_one_chapter(chapter_index, chapter_urls):
+            nonlocal expected_images
+            chapter_urls = [str(url) for url in chapter_urls if url]
+            if not chapter_urls:
+                raise RuntimeError(f"الفصل {chapter_index} لا يحتوي على روابط صور")
+            expected_images += len(chapter_urls)
             if progress_callback:
-                result = progress_callback(chapter_index, len(chapter_groups), chapter_index - 1)
+                result = progress_callback(chapter_index, chapter_total, chapter_index - 1)
                 if asyncio.iscoroutine(result):
                     await result
 
@@ -633,9 +650,22 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
             downloaded.extend(chapter_downloaded)
 
             if progress_callback:
-                result = progress_callback(chapter_index, len(chapter_groups), chapter_index)
+                result = progress_callback(chapter_index, chapter_total, chapter_index)
                 if asyncio.iscoroutine(result):
                     await result
+
+        if streaming_groups:
+            chapter_index = 0
+            async for chapter_urls in chapter_iterator:
+                chapter_index += 1
+                await download_one_chapter(chapter_index, chapter_urls)
+            if chapter_index != chapter_total:
+                raise RuntimeError(
+                    f"اكتمل تدفق {chapter_index} من أصل {chapter_total} فصول فقط"
+                )
+        else:
+            for chapter_index, chapter_urls in enumerate(chapter_groups, start=1):
+                await download_one_chapter(chapter_index, chapter_urls)
 
     downloaded_count = sum(blob is not None for blob in downloaded)
     if failures or downloaded_count != expected_images:
@@ -722,11 +752,12 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
     )
     return buf
 
-async def download_images_parallel(urls, client=None, headers=None, concurrency=4, progress_callback=None, image_progress_callback=None):
+async def download_images_parallel(urls, client=None, headers=None, concurrency=4, progress_callback=None, image_progress_callback=None, expected_chapters=None):
     return await create_pdf_from_images(
         urls, client=client, headers=headers, concurrency=concurrency,
         progress_callback=progress_callback,
         image_progress_callback=image_progress_callback,
+        expected_chapters=expected_chapters,
     )
 
 def get_source(source_id):
