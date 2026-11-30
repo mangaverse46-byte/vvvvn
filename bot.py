@@ -622,7 +622,8 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
             chapter_urls = [str(url) for url in chapter_urls if url]
             if not chapter_urls:
                 raise RuntimeError(f"الفصل {chapter_index} لا يحتوي على روابط صور")
-            expected_images += len(chapter_urls)
+            if streaming_groups:
+                expected_images += len(chapter_urls)
             if progress_callback:
                 result = progress_callback(chapter_index, chapter_total, chapter_index - 1)
                 if asyncio.iscoroutine(result):
