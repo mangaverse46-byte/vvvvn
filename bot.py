@@ -194,8 +194,14 @@ def _request(action, params=None, payload=None, use_cache=True):
             return result
         except urllib.error.HTTPError as exc:
             last_error = exc
+            try:
+                detail = exc.read(500).decode("utf-8", errors="replace").strip()
+            except Exception:
+                detail = ""
             if exc.code not in (429, 500, 502, 503, 504) or attempt == 3:
-                raise
+                raise RuntimeError(
+                    f"PixelFlow API HTTP {exc.code} for action={action}: {detail or exc.reason}"
+                ) from exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_error = exc
             if attempt == 3:
@@ -457,7 +463,7 @@ async def _get_cached_bdf_cover(client):
         return None
 
 async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4, progress_callback=None, image_progress_callback=None):
-    """Download images concurrently and assemble them with img2pdf only."""
+    """Download every requested page and assemble a complete PDF; never silently omit pages."""
     import aiohttp
     import img2pdf
 
@@ -466,25 +472,27 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
     else:
         chapter_groups = [list(urls or [])]
 
-    if not any(group for group in chapter_groups):
-        return None
+    chapter_groups = [[str(url) for url in group if url] for group in chapter_groups]
+    chapter_groups = [group for group in chapter_groups if group]
+    expected_images = sum(len(group) for group in chapter_groups)
+    if not expected_images:
+        raise RuntimeError("لم يتم توفير أي روابط صور لإنشاء PDF")
 
     timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
     request_headers = headers or {"User-Agent": "Mozilla/5.0 MangaVirus"}
-
-    # Download one chapter at a time. Images within the current chapter
-    # still download concurrently, while chapter order remains deterministic.
     connector = aiohttp.TCPConnector(
         limit=64, limit_per_host=48, ttl_dns_cache=600,
         keepalive_timeout=60, enable_cleanup_closed=True,
     )
     download_sem = asyncio.Semaphore(max(1, int(concurrency)))
     downloaded = []
+    failures = []
 
     async with aiohttp.ClientSession(
         timeout=timeout, connector=connector, headers=request_headers
     ) as session:
-        async def fetch(position, url, chapter_downloaded):
+        async def fetch(position, url, chapter_downloaded, chapter_number):
+            last_error = "unknown download error"
             async with download_sem:
                 for attempt in range(4):
                     try:
@@ -494,7 +502,12 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
                                 if data and len(data) > 100:
                                     chapter_downloaded[position] = data
                                     return
-                            elif response.status == 429 or response.status in (408, 425, 500, 502, 503, 504):
+                                last_error = f"HTTP 200 but empty/too-small response ({len(data)} bytes)"
+                            else:
+                                body = (await response.text(errors="replace"))[:180]
+                                last_error = f"HTTP {response.status}: {body}"
+                                if response.status not in (408, 425, 429, 500, 502, 503, 504):
+                                    break
                                 retry = response.headers.get("Retry-After", "2")
                                 try:
                                     delay = min(20.0, max(0.5, float(retry)))
@@ -503,30 +516,36 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
                                 if attempt < 3:
                                     await asyncio.sleep(delay)
                                     continue
-                            else:
-                                # Permanent HTTP errors should not be retried.
-                                return
-                    except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
-                        if attempt == 3:
-                            return
+                    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                        last_error = f"{type(exc).__name__}: {exc}"
                     if attempt < 3:
-                        await asyncio.sleep(0.25 * (attempt + 1))
+                        await asyncio.sleep(0.5 * (attempt + 1))
+
+            failures.append({
+                "chapter": chapter_number,
+                "page": position + 1,
+                "url": url,
+                "error": last_error,
+            })
+            print(
+                f"[PDF download] FAILED chapter={chapter_number} page={position + 1} "
+                f"url={url} error={last_error}",
+                flush=True,
+            )
 
         for chapter_index, chapter_urls in enumerate(chapter_groups, start=1):
-            chapter_urls = [url for url in chapter_urls if url]
-            if not chapter_urls:
-                continue
             if progress_callback:
                 result = progress_callback(chapter_index, len(chapter_groups), chapter_index - 1)
                 if asyncio.iscoroutine(result):
                     await result
-            chapter_downloaded = [None] * len(chapter_urls)
-            if image_progress_callback:
-                image_progress = {"done": 0}
-                image_progress_lock = asyncio.Lock()
 
-                async def fetch_with_progress(position, url):
-                    await fetch(position, url, chapter_downloaded)
+            chapter_downloaded = [None] * len(chapter_urls)
+            image_progress = {"done": 0}
+            image_progress_lock = asyncio.Lock()
+
+            async def fetch_with_progress(position, url):
+                await fetch(position, url, chapter_downloaded, chapter_index)
+                if image_progress_callback:
                     async with image_progress_lock:
                         image_progress["done"] += 1
                         result = image_progress_callback(
@@ -535,54 +554,59 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
                         if asyncio.iscoroutine(result):
                             await result
 
-                await asyncio.gather(
-                    *(fetch_with_progress(position, url)
-                      for position, url in enumerate(chapter_urls))
-                )
-            else:
-                await asyncio.gather(
-                    *(fetch(position, url, chapter_downloaded)
-                      for position, url in enumerate(chapter_urls))
-                )
-            # Append this chapter's pages in their original order before
-            # starting downloads for the next chapter.
+            await asyncio.gather(*(
+                fetch_with_progress(position, url)
+                for position, url in enumerate(chapter_urls)
+            ))
             downloaded.extend(chapter_downloaded)
-            chapter_downloaded.clear()
+
             if progress_callback:
                 result = progress_callback(chapter_index, len(chapter_groups), chapter_index)
                 if asyncio.iscoroutine(result):
                     await result
 
-    # Manga engine image URLs are expected to be JPEG. img2pdf also supports
-    # PNG, JPEG2000 and selected TIFF/CCITT inputs. No image re-encoding.
-    candidates = []
+    downloaded_count = sum(blob is not None for blob in downloaded)
+    if failures or downloaded_count != expected_images:
+        summary = (
+            f"فشل تنزيل {len(failures)} من أصل {expected_images} صورة "
+            f"(نجح {downloaded_count})."
+        )
+        print(f"[PDF download] INCOMPLETE: {summary}", flush=True)
+        raise RuntimeError(summary + " لن يتم إنشاء PDF ناقص.")
+
+    # Validate every downloaded image. One corrupt page fails the job rather than
+    # silently producing a PDF with missing manga pages.
+    valid = []
     for position, blob in enumerate(downloaded):
-        if not blob:
-            continue
         supported = (
             blob.startswith(b"\xff\xd8\xff")
             or blob.startswith(b"\x89PNG\r\n\x1a\n")
             or blob.startswith((b"\x00\x00\x00\x0cjP  ", b"\xffO\xffQ"))
             or blob.startswith((b"II*\x00", b"MM\x00*"))
         )
-        if supported:
-            candidates.append((position, blob))
-        else:
-            pass
-
-    if not candidates:
-        return None
-
-    # Validate each candidate separately; a corrupt page will not cancel the chapter.
-    valid = []
-    for position, blob in candidates:
+        if not supported:
+            raise RuntimeError(
+                f"صيغة الصورة غير مدعومة أو الاستجابة ليست صورة: الصفحة {position + 1}"
+            )
         try:
             img2pdf.convert(BytesIO(blob))
             valid.append(blob)
         except Exception as exc:
-            pass
+            print(
+                f"[PDF validation] FAILED page={position + 1} "
+                f"error={type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            raise RuntimeError(
+                f"الصورة رقم {position + 1} تالفة ولا يمكن إضافتها إلى PDF: {exc}"
+            ) from exc
 
-    # Use the server-cached BDF cover as the first PDF page.
+    if len(valid) != expected_images:
+        raise RuntimeError(
+            f"عدد الصور الصالحة ({len(valid)}) لا يطابق العدد المطلوب ({expected_images})"
+        )
+
+    # Optional configured BDF cover; manga pages are never omitted if cover fails.
     cover_blob = await _get_cached_bdf_cover(client)
     if cover_blob:
         try:
@@ -594,25 +618,24 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
             ):
                 img2pdf.convert(BytesIO(cover_blob))
                 valid.insert(0, cover_blob)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[PDF cover] ignored invalid optional cover: {exc}", flush=True)
 
-    if not valid:
-        return None
+    try:
+        result = img2pdf.convert(
+            *(BytesIO(blob) for blob in valid),
+            title="Manga Virus",
+            author="Manga Virus Bot",
+            creator="Manga Virus",
+            producer="Manga Virus PDF Engine",
+            subject="MANGA_VIRUS_ORIGINAL_V1",
+            keywords=["MANGA_VIRUS_ORIGINAL_V1", "Manga Virus"],
+        )
+    except Exception as exc:
+        print(f"[PDF assembly] FAILED: {type(exc).__name__}: {exc}", flush=True)
+        raise RuntimeError(f"تعذر إنشاء ملف PDF: {exc}") from exc
 
-    result = img2pdf.convert(
-        *(BytesIO(blob) for blob in valid),
-        title="Manga Virus",
-        author="Manga Virus Bot",
-        creator="Manga Virus",
-        producer="Manga Virus PDF Engine",
-        subject="MANGA_VIRUS_ORIGINAL_V1",
-        keywords=["MANGA_VIRUS_ORIGINAL_V1", "Manga Virus"],
-    )
-
-    # PDF is built: release the source image byte buffers immediately.
     valid.clear()
-    candidates.clear()
     downloaded.clear()
     cover_blob = None
 
@@ -620,6 +643,11 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
     result = None
     buf.name = "manga.pdf"
     buf.seek(0)
+    print(
+        f"[PDF assembly] SUCCESS pages={expected_images} "
+        f"chapters={len(chapter_groups)} bytes={buf.getbuffer().nbytes}",
+        flush=True,
+    )
     return buf
 
 async def download_images_parallel(urls, client=None, headers=None, concurrency=4, progress_callback=None, image_progress_callback=None):
@@ -3295,7 +3323,12 @@ async def unified_callback(client,callback):
 
             try:
                 buf = await pdf_func(target, progress=update_single_image_progress)
-            except Exception:
+            except Exception as download_error:
+                print(
+                    f"[Single download] FAILED user={uid} chapter={disp} "
+                    f"error={type(download_error).__name__}: {download_error}",
+                    flush=True,
+                )
                 buf = None
             if not buf:
                 refund_chapter(uid)
@@ -3988,44 +4021,68 @@ async def handle_all_text(client,message):
             total_images = 0
             api = await asyncio.to_thread(get_source,src)
 
-            # Extract chapter image lists concurrently, while showing completed chapter counts.
-            extract_sem = asyncio.Semaphore(6)
-            progress_lock = asyncio.Lock()
+            # Extract chapters sequentially to avoid overloading PixelFlow/source sites.
             progress = {"done": 0, "ok": 0, "images": 0}
-
-            async def extract_chapter(index, chapter):
-                urls = None
-                async with extract_sem:
-                    try:
-                        urls = await asyncio.to_thread(api.get_chapter_images, chapter)
-                    except Exception as exc:
-                        pass
-                async with progress_lock:
-                    progress["done"] += 1
-                    if urls:
-                        progress["ok"] += 1
-                        progress["images"] += len(urls)
-                    if progress["done"] == count or progress["done"] % 3 == 0:
-                        await lm.edit_text(
-                            translate_ui_text(uid, f"🧩 استخراج الفصول\n📚 المكتمل: {progress['done']}/{count}\n✅ الناجح: {progress['ok']}\n🖼️ الصور المستخرجة: {progress['images']}")
-                        )
-                return index, urls or None
+            extraction_failures = []
 
             await lm.edit_text(
                 translate_ui_text(uid, f"🧩 استخراج الفصول\n📚 المكتمل: 0/{count}\n✅ الناجح: 0\n🖼️ الصور المستخرجة: 0")
             )
-            extracted = await asyncio.gather(
-                *(extract_chapter(i, ch) for i, ch in enumerate(selected))
-            )
-            # Rebuild groups in the original selected-chapter order.
-            for _, urls in sorted(extracted, key=lambda item: item[0]):
-                if urls:
+            for index, chapter in enumerate(selected):
+                try:
+                    urls = await asyncio.to_thread(api.get_chapter_images, chapter)
+                    if not urls:
+                        raise RuntimeError("المحرك لم يرجع روابط صور")
                     chapter_groups.append(urls)
                     total_images += len(urls)
+                    progress["ok"] += 1
+                    progress["images"] += len(urls)
+                except Exception as exc:
+                    chapter_label = str(
+                        chapter.get("display_text") or chapter.get("number")
+                        or chapter.get("title") or index + 1
+                    ) if isinstance(chapter, dict) else str(index + 1)
+                    extraction_failures.append((chapter_label, str(exc)))
+                    print(
+                        f"[Merge extraction] FAILED user={uid} chapter={chapter_label} "
+                        f"error={type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+                progress["done"] += 1
+                await lm.edit_text(
+                    translate_ui_text(
+                        uid,
+                        f"🧩 استخراج الفصول\n📚 المكتمل: {progress['done']}/{count}"
+                        f"\n✅ الناجح: {progress['ok']}\n🖼️ الصور المستخرجة: {progress['images']}"
+                    )
+                )
 
-            if not chapter_groups:
-                refund_merge(uid,count)
-                await lm.edit_text(translate_ui_text(uid,"❌ لم يستخرج المحرك صور الفصول"))
+            if extraction_failures:
+                refund_merge(uid, count)
+                details = "\n".join(
+                    f"• {chapter}: {error[:100]}"
+                    for chapter, error in extraction_failures[:3]
+                )
+                print(
+                    f"[Merge extraction] ABORTED user={uid} "
+                    f"failed={len(extraction_failures)}/{count}",
+                    flush=True,
+                )
+                await lm.edit_text(
+                    translate_ui_text(
+                        uid,
+                        "❌ تعذر استخراج جميع الفصول؛ لم يتم إنشاء ملف ناقص.\n"
+                        "تمت إعادة رصيد الدمج إلى حسابك.\n\n" + details
+                    ),
+                    parse_mode=None,
+                )
+                return
+
+            if len(chapter_groups) != count:
+                refund_merge(uid, count)
+                await lm.edit_text(
+                    translate_ui_text(uid, "❌ لم يتم استخراج جميع الفصول. تمت إعادة الرصيد.")
+                )
                 return
             async def update_merge_download_progress(current, total, completed):
                 percent = min(100, int(completed * 100 / max(1, total)))
@@ -4046,10 +4103,18 @@ async def handle_all_text(client,message):
                     pass
 
             # Download chapters sequentially; images within each chapter stay parallel.
-            buf = await download_images_parallel(
-                chapter_groups, client=client, concurrency=8,
-                progress_callback=update_merge_download_progress,
-            )
+            try:
+                buf = await download_images_parallel(
+                    chapter_groups, client=client, concurrency=8,
+                    progress_callback=update_merge_download_progress,
+                )
+            except Exception as pdf_error:
+                print(
+                    f"[Merge PDF] FAILED user={uid} chapters={count} "
+                    f"images={total_images} error={type(pdf_error).__name__}: {pdf_error}",
+                    flush=True,
+                )
+                buf = None
             if not buf:
                 refund_merge(uid, count)
                 await lm.edit_text(translate_ui_text(uid,"❌ فشل تجهيز ملف دمج الفصول.\nتمت إعادة الرصيد إلى حسابك."))
