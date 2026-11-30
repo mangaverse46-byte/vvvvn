@@ -4127,6 +4127,7 @@ async def handle_all_text(client,message):
             # to the PDF downloader in their original order.
             progress = {"done": 0, "ok": 0, "images": 0}
             extraction_failures = []
+            extraction_errors = [None] * count
             extracted_groups = [None] * count
             extraction_events = [asyncio.Event() for _ in range(count)]
             extraction_sem = asyncio.Semaphore(2)
@@ -4148,6 +4149,7 @@ async def handle_all_text(client,message):
                         raise RuntimeError("المحرك لم يرجع روابط صور")
                     extracted_groups[index] = urls
                 except Exception as exc:
+                    extraction_errors[index] = str(exc)
                     extraction_failures.append((chapter_label, str(exc)))
                     print(
                         f"[Merge extraction] FAILED user={uid} chapter={chapter_label} "
@@ -4184,17 +4186,7 @@ async def handle_all_text(client,message):
                         await extraction_events[index].wait()
                         group = extracted_groups[index]
                         if not group:
-                            failed = next(
-                                (item for item in extraction_failures
-                                 if item[0] == str(
-                                     selected[index].get("display_text")
-                                     or selected[index].get("number")
-                                     or selected[index].get("title")
-                                     or index + 1
-                                 )),
-                                None,
-                            )
-                            reason = failed[1] if failed else "لم يتم استخراج روابط الصور"
+                            reason = extraction_errors[index] or "لم يتم استخراج روابط الصور"
                             raise RuntimeError(
                                 f"فشل استخراج الفصل {index + 1}: {reason}"
                             )
