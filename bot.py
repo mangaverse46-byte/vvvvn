@@ -479,7 +479,15 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
         raise RuntimeError("لم يتم توفير أي روابط صور لإنشاء PDF")
 
     timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
-    request_headers = headers or {"User-Agent": "Mozilla/5.0 MangaVirus"}
+    request_headers = dict(headers or {})
+    request_headers.setdefault(
+        "User-Agent",
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+    )
+    request_headers.setdefault(
+        "Accept",
+        "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+    )
     connector = aiohttp.TCPConnector(
         limit=64, limit_per_host=48, ttl_dns_cache=600,
         keepalive_timeout=60, enable_cleanup_closed=True,
@@ -492,11 +500,27 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
         timeout=timeout, connector=connector, headers=request_headers
     ) as session:
         async def fetch(position, url, chapter_downloaded, chapter_number):
+            per_request_headers = dict(request_headers)
+            try:
+                parsed_url = urllib.parse.urlsplit(url)
+                original_url = urllib.parse.parse_qs(parsed_url.query).get("url", [None])[0]
+                source_url = original_url or url
+                source = urllib.parse.urlsplit(source_url)
+                source_host = source.hostname
+                if source_host:
+                    if source_host.startswith("cdn."):
+                        source_host = source_host[4:]
+                    per_request_headers.setdefault(
+                        "Referer", f"{source.scheme or 'https'}://{source_host}/"
+                    )
+            except (TypeError, ValueError):
+                pass
+
             last_error = "unknown download error"
             async with download_sem:
                 for attempt in range(4):
                     try:
-                        async with session.get(url, allow_redirects=True) as response:
+                        async with session.get(url, headers=per_request_headers, allow_redirects=True) as response:
                             if response.status == 200:
                                 data = await response.read()
                                 if data and len(data) > 100:
