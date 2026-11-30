@@ -2898,7 +2898,7 @@ async def start_cmd(client, message):
         except Exception as send_exc:
             pass
         try:
-            await client.send_message(OWNER_ID, "❌ خطأ في أمر /start:\\n" + details[-3000:])
+            await client.send_message(OWNER_ID, "❌ خطأ في أمر /start:\n" + details[-3000:])
         except Exception:
             pass
 
@@ -2998,7 +2998,7 @@ async def unified_callback(client,callback):
             await _start_cmd_impl(client, LanguageStartMessage())
         else:
             if selected == "en":
-                welcome = "🖤 Welcome to Manga Virus 🦠\\nYour gateway to the world of manga and manhwa!"
+                welcome = "🖤 Welcome to Manga Virus 🦠\nYour gateway to the world of manga and manhwa!"
             else:
                 welcome = settings.get("welcome_message", "🌟 مرحباً!")
             await client.send_message(cid, welcome, reply_markup=await build_main_keyboard(uid))
@@ -4274,9 +4274,9 @@ async def handle_all_text(client,message):
                         await lm.edit_text(
                             translate_ui_text(
                                 uid,
-                                f"🧩 تجهيز ملف الفصول المدمجة\\n{status}\\n\\n{bar} {percent}%"
-                                f"\\n🔎 استخراج الفصول: {progress['done']}/{count}"
-                                f"\\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
+                                f"🧩 تجهيز ملف الفصول المدمجة\n{status}\n\n{bar} {percent}%"
+                                f"\n🔎 استخراج الفصول: {progress['done']}/{count}"
+                                f"\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
                             )
                         )
                 except Exception as exc:
@@ -4332,7 +4332,7 @@ async def handle_all_text(client,message):
                 refund_merge(uid, count)
                 print(f"[MTProto upload] {type(upload_error).__name__}: {upload_error}", flush=True)
                 await lm.edit_text(
-                    "❌ تعذّر رفع ملف PDF إلى تيليجرام.\\n"
+                    "❌ تعذّر رفع ملف PDF إلى تيليجرام.\n"
                     "تم إرجاع رصيد الدمج إلى حسابك؛ حاول مرة أخرى لاحقاً."
                 )
                 return
