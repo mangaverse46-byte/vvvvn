@@ -417,6 +417,54 @@ class MangaSource:
             raise RuntimeError("لم يستخرج المحرك صوراً صالحة" + (": " + "; ".join(errors[:2]) if errors else ""))
         return urls
 
+
+    async def get_chapter_images_async(self, chapter):
+        """Fetch processed chapter image URLs without blocking the bot event loop."""
+        if isinstance(chapter, dict):
+            chapter_url = chapter.get("url") or chapter.get("chapter_url")
+        else:
+            chapter_url = str(chapter)
+        if not chapter_url or not chapter_url.startswith(("http://", "https://")):
+            raise ValueError("رابط الفصل غير موجود")
+
+        timeout = aiohttp.ClientTimeout(total=60, connect=15, sock_read=45)
+        payload = {"action": "convert", "source": self.SOURCE, "chapter_url": chapter_url}
+        last_error = None
+        for attempt in range(3):
+            try:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.post(
+                        API,
+                        json=payload,
+                        headers={"User-Agent": "Mozilla/5.0 MangaVirus", "Accept": "application/json"},
+                    ) as response:
+                        if response.status == 200:
+                            raw = await response.json(content_type=None)
+                            images = raw.get("images", []) if isinstance(raw, dict) else []
+                            urls = [
+                                item.get("url") for item in images
+                                if isinstance(item, dict) and item.get("ok") and item.get("url")
+                            ]
+                            if urls:
+                                return urls
+                            errors = [
+                                item.get("error") for item in images
+                                if isinstance(item, dict) and item.get("error")
+                            ]
+                            raise RuntimeError(
+                                "لم يستخرج المحرك صوراً صالحة"
+                                + (": " + "; ".join(errors[:2]) if errors else "")
+                            )
+                        body = (await response.text())[:250]
+                        last_error = RuntimeError(f"PixelFlow API HTTP {response.status}: {body}")
+                        if response.status not in (408, 425, 429, 500, 502, 503, 504):
+                            raise last_error
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                last_error = exc
+            if attempt < 2:
+                await asyncio.sleep(0.4 * (attempt + 1))
+        raise RuntimeError(f"فشل الاتصال بمحرك PixelFlow: {last_error}") from last_error
+
     def get_cover_image(self, info):
         return (info or {}).get("cover_url")
 
@@ -997,8 +1045,7 @@ for k, v in DEFAULTS.items():
 # Migrate the former built-in caption once, while preserving custom admin captions.
 if settings.get("single_caption") == "[ Ch {chapter} ] {title}\n@T7T0K_bot":
     settings["single_caption"] = DEFAULTS["single_caption"]
-save_settings()
-# Restore the previously discovered button catalog after a bot restart.
+save_settings()# Restore the previously discovered button catalog after a bot restart.
 BUTTON_CATALOG.update(settings.get("button_catalog", {}))
 NEW_SINGLE_CAPTION = DEFAULTS["single_caption"]
 
@@ -1997,8 +2044,7 @@ async def publish_gift_now(client, admin_uid, code):
             await client.send_message(admin_uid,
                 f"🎁 رابط هدية جديد\n\n🔗 {url}\n\n"
                 f"📖 فردي: {link['single_amount']}\n🧩 دمج: {link['merge_amount']}\n"
-                f"👥 حد: {link['max_users']}\n"
-                f"⏰ ينتهي: {time.strftime('%Y-%m-%d %H:%M', time.localtime(link['expires_at']))}\n\n"
+                f"👥 حد: {link['max_users']}\n"                f"⏰ ينتهي: {time.strftime('%Y-%m-%d %H:%M', time.localtime(link['expires_at']))}\n\n"
                 f"💡 انسخ الرابط وانشره:",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("📤 مشاركة", url=f"https://t.me/share/url?url={quote(url)}&text={quote('🎁 هدية!')}")],
@@ -2997,8 +3043,7 @@ async def unified_callback(client,callback):
     if data=="fav_list":
         if not is_vip(uid):
             await callback.answer(translate_ui_text(uid,"VIP فقط 👑"), show_alert=True)
-            try: await msg.delete()
-            except: pass
+            try: await msg.delete()            except: pass
             try:
                 o=await client.get_chat(OWNER_ID); au=o.username
             except: au=None
@@ -3175,7 +3220,7 @@ async def unified_callback(client,callback):
             genres=info.get("genres") or []
             kind=info.get("kind") or ""
             async def pdf(ch,_api=api,_client=client,progress=None):
-                image_urls=await asyncio.to_thread(_api.get_chapter_images,ch)
+                image_urls=await _api.get_chapter_images_async(ch)
                 result = await download_images_parallel(
                     image_urls, client=_client, image_progress_callback=progress
                 )
@@ -3997,8 +4042,7 @@ async def handle_all_text(client,message):
         ]])
         admin_ids = list(dict.fromkeys([OWNER_ID] + get_all_added_admins()))
         delivered = 0
-        for admin_id in admin_ids:
-            try:
+        for admin_id in admin_ids:            try:
                 await client.send_message(
                     int(admin_id), complaint_text, reply_markup=reply_kb, parse_mode=None
                 )
@@ -4045,41 +4089,56 @@ async def handle_all_text(client,message):
             total_images = 0
             api = await asyncio.to_thread(get_source,src)
 
-            # Extract chapters sequentially to avoid overloading PixelFlow/source sites.
+            # Extract at most two chapters concurrently. Keep result slots indexed so
+            # the final PDF always follows the user's chapter order.
             progress = {"done": 0, "ok": 0, "images": 0}
             extraction_failures = []
+            extracted_groups = [None] * count
+            extraction_sem = asyncio.Semaphore(2)
+            progress_lock = asyncio.Lock()
 
             await lm.edit_text(
                 translate_ui_text(uid, f"🧩 استخراج الفصول\n📚 المكتمل: 0/{count}\n✅ الناجح: 0\n🖼️ الصور المستخرجة: 0")
             )
-            for index, chapter in enumerate(selected):
+
+            async def extract_merge_chapter(index, chapter):
+                chapter_label = str(
+                    chapter.get("display_text") or chapter.get("number")
+                    or chapter.get("title") or index + 1
+                ) if isinstance(chapter, dict) else str(index + 1)
                 try:
-                    urls = await asyncio.to_thread(api.get_chapter_images, chapter)
+                    async with extraction_sem:
+                        urls = await api.get_chapter_images_async(chapter)
                     if not urls:
                         raise RuntimeError("المحرك لم يرجع روابط صور")
-                    chapter_groups.append(urls)
-                    total_images += len(urls)
-                    progress["ok"] += 1
-                    progress["images"] += len(urls)
+                    extracted_groups[index] = urls
                 except Exception as exc:
-                    chapter_label = str(
-                        chapter.get("display_text") or chapter.get("number")
-                        or chapter.get("title") or index + 1
-                    ) if isinstance(chapter, dict) else str(index + 1)
                     extraction_failures.append((chapter_label, str(exc)))
                     print(
                         f"[Merge extraction] FAILED user={uid} chapter={chapter_label} "
                         f"error={type(exc).__name__}: {exc}",
                         flush=True,
                     )
-                progress["done"] += 1
-                await lm.edit_text(
-                    translate_ui_text(
-                        uid,
-                        f"🧩 استخراج الفصول\n📚 المكتمل: {progress['done']}/{count}"
-                        f"\n✅ الناجح: {progress['ok']}\n🖼️ الصور المستخرجة: {progress['images']}"
-                    )
-                )
+                finally:
+                    async with progress_lock:
+                        progress["done"] += 1
+                        if extracted_groups[index]:
+                            progress["ok"] += 1
+                            progress["images"] += len(extracted_groups[index])
+                        await lm.edit_text(
+                            translate_ui_text(
+                                uid,
+                                f"🧩 استخراج الفصول\\n📚 المكتمل: {progress['done']}/{count}"
+                                f"\\n✅ الناجح: {progress['ok']}\\n🖼️ الصور المستخرجة: {progress['images']}"
+                            )
+                        )
+
+            await asyncio.gather(*(
+                extract_merge_chapter(index, chapter)
+                for index, chapter in enumerate(selected)
+            ))
+            chapter_groups = [group for group in extracted_groups if group]
+            total_images = sum(len(group) for group in chapter_groups)
 
             if extraction_failures:
                 refund_merge(uid, count)
