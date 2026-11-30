@@ -414,7 +414,7 @@ class MangaSource:
         ]
         if not urls:
             errors = [x.get("error") for x in images if isinstance(x, dict) and x.get("error")]
-            raise RuntimeError("لم يستخرج المحرك صوراً صالحة" + (": " + "; ".join(errors[:2]) if errors else ""))
+            raise RuntimeError("تعذر تحميل صور صالحة للفصل" + (": " + "; ".join(errors[:2]) if errors else ""))
         return urls
 
 
@@ -452,7 +452,7 @@ class MangaSource:
                                 if isinstance(item, dict) and item.get("error")
                             ]
                             raise RuntimeError(
-                                "لم يستخرج المحرك صوراً صالحة"
+                                "تعذر تحميل صور صالحة للفصل"
                                 + (": " + "; ".join(errors[:2]) if errors else "")
                             )
                         body = (await response.text())[:250]
@@ -1121,8 +1121,8 @@ def translate_ui_text(uid, value):
         "⭐ المفضلات لمشتركي VIP فقط": "⭐ Favorites are available to VIP members only.",
         "🔥 أحدث الفصول في المصدر المحدد:": "🔥 Latest chapters from the selected source:",
         "📚 اختر مصدر أحدث الفصول:": "📚 Choose a source for the latest chapters:",
-        "❌ لا توجد مصادر مفعلة داخل المحرك.": "❌ No sources are currently enabled in the engine.",
-        "❌ تعذر الاتصال بمحرك المانجا:": "❌ Could not connect to the manga engine:",
+        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently enabled in the engine.",
+        "❌ تعذر الاتصال حالياً:": "❌ Could not connect to the manga engine:",
         "🔍 اكتب اسم المانجا بعد الأمر، مثال:": "🔍 Enter a manga title after the command. Example:",
         "❌ ملغى": "❌ Cancelled.",
         "ℹ️ لا شيء قيد التنفيذ": "ℹ️ Nothing is currently in progress.",
@@ -1278,7 +1278,7 @@ def translate_ui_text(uid, value):
         "📚 المكتمل:": "📚 Completed:",
         "✅ الناجح:": "✅ Successful:",
         "🖼️ الصور المستخرجة:": "🖼️ Images extracted:",
-        "❌ لم يستخرج المحرك صور الفصول": "❌ The engine could not extract chapter images.",
+        "❌ تعذر تحميل صور هذا الفصل حالياً.": "❌ The engine could not extract chapter images.",
         "🧩 جاري تجهيز ملف الفصول المدمجة...": "🧩 Preparing the merged chapter file...",
         "🧩 ملف مدمج": "🧩 Merged file",
         "📚 اختر مصدر أحدث الفصول:": "📚 Choose a source for the latest chapters:",
@@ -1350,7 +1350,7 @@ def translate_ui_text(uid, value):
         "📚 النطاق:": "📚 Range:",
         "🔢 عدد الفصول:": "🔢 Number of chapters:",
         "⏳ يرجى الانتظار...": "⏳ Please wait...",
-        "❌ لم يستخرج المحرك صور الفصول": "❌ The engine could not extract the chapter images.",
+        "❌ تعذر تحميل صور هذا الفصل حالياً.": "❌ The engine could not extract the chapter images.",
         "❌ فشل تجهيز ملف دمج الفصول.": "❌ Failed to create the merged chapter file.",
         "تمت إعادة الرصيد إلى حسابك.": "Your credits have been refunded.",
         "🧩 ملف مدمج": "🧩 Merged file",
@@ -1418,8 +1418,8 @@ def translate_ui_text(uid, value):
         "للإلغاء أرسل /cancel": "To cancel, send /cancel",
         "🔍 اختر المصدر للبحث عن:": "🔍 Choose a source to search:",
         "🔍 اكتب اسم المانجا بعد الأمر، مثال:": "🔍 Enter the manga name after the command. Example:",
-        "❌ لا توجد مصادر مفعلة داخل المحرك.": "❌ No sources are currently enabled.",
-        "❌ تعذر الاتصال بمحرك المانجا:": "❌ Could not connect to the manga engine:",
+        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently enabled.",
+        "❌ تعذر الاتصال حالياً:": "❌ Could not connect to the manga engine:",
         "❌ إغلاق": "❌ Close",
         "❌ إلغاء": "❌ Cancel",
         "❌ ملغى": "❌ Cancelled",
@@ -1546,7 +1546,7 @@ def translate_ui_text(uid, value):
         "📚 المكتمل:": "📚 Completed:",
         "✅ الناجح:": "✅ Successful:",
         "🖼️ الصور المستخرجة:": "🖼️ Images extracted:",
-        "❌ لم يستخرج المحرك صور الفصول": "❌ The engine could not extract chapter images.",
+        "❌ تعذر تحميل صور هذا الفصل حالياً.": "❌ The engine could not extract chapter images.",
         "🧩 جاري تجهيز ملف الفصول المدمجة...": "🧩 Preparing the merged chapter file...",
         "❌ فشل تجهيز ملف دمج الفصول.": "❌ Failed to create the merged chapter file.",
         "تمت إعادة الرصيد إلى حسابك.": "Your credits have been refunded.",
@@ -1572,8 +1572,8 @@ def translate_ui_text(uid, value):
         "⚠️ اشترك في جميع القنوات أولاً": "⚠️ Please join all required channels first.",
         "تم التحقق!": "Verified!",
         "🔍 اختر المصدر للبحث عن:": "🔍 Choose a source to search:",
-        "❌ لا توجد مصادر مفعلة داخل المحرك.": "❌ No sources are currently enabled in the engine.",
-        "❌ تعذر الاتصال بمحرك المانجا:": "❌ Could not connect to the manga engine:",
+        "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently enabled in the engine.",
+        "❌ تعذر الاتصال حالياً:": "❌ Could not connect to the manga engine:",
         "❌ لا نتائج أو المصدر غير متاح": "❌ No results or the source is unavailable.",
         "❌ لا توجد فصول.": "❌ No chapters are available.",
         "❌ تعذر جلب معلومات المانجا.": "❌ Could not retrieve manga information.",
@@ -2926,7 +2926,7 @@ async def search_cmd(client,message,query_override=None):
     try:
         sources = await asyncio.to_thread(get_sources)
     except Exception as e:
-        await message.reply_text(translate_ui_text(uid, f"❌ تعذر الاتصال بمحرك المانجا: {str(e)[:160]}")); return
+        await message.reply_text(translate_ui_text(uid, f"❌ تعذر الاتصال حالياً. حاول مرة أخرى لاحقاً.")); return
     rows = []
     source_styles = ("primary", "success", "danger")
     for index, source in enumerate(sources):
@@ -2936,7 +2936,7 @@ async def search_cmd(client,message,query_override=None):
         rows.append([InlineKeyboardButton(label, callback_data=f"src_{sid}", style=style)])
     rows.append([InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")])
     if not sources:
-        await message.reply_text(translate_ui_text(uid, "❌ لا توجد مصادر مفعلة داخل المحرك.")); return
+        await message.reply_text(translate_ui_text(uid, "❌ لا توجد مصادر متاحة حالياً.")); return
     await send_message_with_image(client, message.chat.id, translate_ui_text(uid, "🔍 اختر المصدر للبحث عن:\n") + query, "sources_image", InlineKeyboardMarkup(rows))
 
 @app.on_message(filters.command("check"))
@@ -4147,7 +4147,7 @@ async def handle_all_text(client,message):
                     async with extraction_sem:
                         urls = await api.get_chapter_images_async(chapter)
                     if not urls:
-                        raise RuntimeError("المحرك لم يرجع روابط صور")
+                        raise RuntimeError("تعذر تحميل صور الفصل حالياً")
                     extracted_groups[index] = urls
                 except Exception as exc:
                     extraction_errors[index] = str(exc)
