@@ -938,6 +938,7 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
                         if isinstance(button.callback_data, str)
                         else button.callback_data
                     ),
+                    **({"style": button.style} if getattr(button, "style", None) else {}),
                 )
                 for button in row
                 if getattr(button, "callback_data", None) is not None
@@ -2289,10 +2290,22 @@ def create_single_pdf_nav_markup(index, total, src, uid):
     en = get_user_language(uid) == "en"
     row = []
     if index > 0:
-        row.append(InlineKeyboardButton("⬅️ Previous" if en else "⬅️ السابق", callback_data=f"cn_{src_short}_{index-1}"))
+        row.append(InlineKeyboardButton(
+            "⬅️ Previous" if en else "⬅️ السابق",
+            callback_data=f"cn_{src_short}_{index-1}", style="danger",
+        ))
     if index + 1 < total:
-        row.append(InlineKeyboardButton("Next ➡️" if en else "التالي ➡️", callback_data=f"cn_{src_short}_{index+1}"))
-    return InlineKeyboardMarkup([row]) if row else None
+        row.append(InlineKeyboardButton(
+            "Next ➡️" if en else "التالي ➡️",
+            callback_data=f"cn_{src_short}_{index+1}", style="success",
+        ))
+    return InlineKeyboardMarkup([
+        row,
+        [InlineKeyboardButton(
+            "🔙 Back to chapters" if en else "🔙 رجوع إلى قائمة الفصول",
+            callback_data=f"cl_{src_short}", style="primary",
+        )],
+    ])
 
 
 def create_chapters_markup(chs,page=0,ident=None,src="mangalik",uid=None):
@@ -3445,6 +3458,27 @@ async def unified_callback(client,callback):
         try: await msg.delete()
         except: pass
         await send_cover_message(msg,cover,cap,m,referer=ref); return
+
+    if data.startswith("cl_"):
+        src_short = data.split("_", 1)[1]
+        src = source_from_code(src_short)
+        state = user_data.get(uid, {})
+        chs = state.get("chapters", [])
+        if not src or not chs or state.get("source", src) != src:
+            await callback.answer("⚠️", show_alert=True)
+            return
+        ident = state.get("identifier")
+        page = state.get("page", 0)
+        markup, page, total = create_chapters_markup(chs, page, ident, src, uid)
+        state["page"] = page
+        base_caption = state.get("base_caption") or state.get("title") or ""
+        caption = base_caption + f"\\n\\n📄 {page + 1}/{total}"
+        await callback.answer()
+        await send_cover_message(
+            msg, state.get("cover_url"), caption, markup,
+            referer=None,
+        )
+        return
 
     if data.startswith(("ch_", "cn_")):
         is_pdf_navigation = data.startswith("cn_")
