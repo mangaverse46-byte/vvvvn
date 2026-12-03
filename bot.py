@@ -870,7 +870,7 @@ _mtproto_client = None
 _mtproto_lock = asyncio.Lock()
 
 
-async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None):
+async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None, reply_markup=None):
     """Upload a PDF directly through MTProto and show throttled upload progress."""
     global _mtproto_client
     if not API_ID or not API_HASH:
@@ -925,7 +925,7 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
             lambda: asyncio.create_task(update_progress(current, total))
         )
 
-    return await _mtproto_client.send_file(
+    uploaded = await _mtproto_client.send_file(
         entity=int(chat_id),
         file=document,
         caption=caption,
@@ -934,6 +934,16 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
         parse_mode="html",
         progress_callback=progress_callback,
     )
+    if reply_markup and uploaded:
+        try:
+            await app.edit_message_reply_markup(
+                chat_id=int(chat_id),
+                message_id=int(uploaded.id),
+                reply_markup=reply_markup,
+            )
+        except Exception as markup_error:
+            print(f"[PDF navigation] markup failed message={getattr(uploaded, 'id', 0)} error={markup_error}", flush=True)
+    return uploaded
 
 
 async def close_mtproto_uploader():
@@ -2260,6 +2270,18 @@ set_notify_callback(_send_renewal_notify)
 # تم حذف محرك تحويل الصور وواجهات PDF الخارجية.
 
 # ============ المصادر ============
+def create_single_pdf_nav_markup(index, total, src, uid):
+    """Navigation buttons attached to each single-chapter PDF message."""
+    src_short = source_code(src)
+    en = get_user_language(uid) == "en"
+    row = []
+    if index > 0:
+        row.append(InlineKeyboardButton("⬅️ Previous" if en else "⬅️ السابق", callback_data=f"cn_{src_short}_{index-1}"))
+    if index + 1 < total:
+        row.append(InlineKeyboardButton("Next ➡️" if en else "التالي ➡️", callback_data=f"cn_{src_short}_{index+1}"))
+    return InlineKeyboardMarkup([row]) if row else None
+
+
 def create_chapters_markup(chs,page=0,ident=None,src="mangalik",uid=None):
     # Always expose the complete chapter list, including when opened from latest updates.
     latest_mode = bool(uid is not None and user_data.get(uid,{}).get("latest_mode"))
@@ -3411,7 +3433,8 @@ async def unified_callback(client,callback):
         except: pass
         await send_cover_message(msg,cover,cap,m,referer=ref); return
 
-    if data.startswith("ch_"):
+    if data.startswith(("ch_", "cn_")):
+        is_pdf_navigation = data.startswith("cn_")
         p=data.split("_")
         if len(p)<3: return
         src_short, idx_str = p[1], p[2]; idx=int(idx_str)
@@ -3425,7 +3448,7 @@ async def unified_callback(client,callback):
             locked = True
         try:
             chs=user_data[uid].get('chapters',[])
-            if idx>=len(chs): await callback.answer("❌"); return
+            if idx < 0 or idx >= len(chs): await callback.answer("❌"); return
             pdf_func=user_data[uid].get('create_pdf_func')
             if not pdf_func: await callback.answer("⚠️"); return
             target=chs[idx]; disp='?'
@@ -3489,7 +3512,12 @@ async def unified_callback(client,callback):
                     bot_username=html.escape(str(BOT_USERNAME or "bot")),
                 )
                 safe_title=re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title_for_caption)).strip()[:60] or "manga"
-                await send_pdf_direct(cid, document=buf, file_name=f"{disp} - {safe_title}.pdf", caption=caption_text, progress_message=lm)
+                nav_markup = create_single_pdf_nav_markup(idx, len(chs), src, uid)
+                await send_pdf_direct(
+                    cid, document=buf, file_name=f"{disp} - {safe_title}.pdf",
+                    caption=caption_text, progress_message=lm,
+                    reply_markup=nav_markup,
+                )
                 upload_elapsed = time.perf_counter() - upload_started
 
                 await lm.delete()
