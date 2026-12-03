@@ -2321,6 +2321,10 @@ def create_merge_pdf_nav_markup(src, uid, has_next):
             "🔵 Merge next 10 chapters" if en else "🔵 دمج 10 فصول تالية",
             callback_data=f"mn10_{src_short}", style="primary",
         )])
+    rows.append([InlineKeyboardButton(
+        "🔙 Back to chapters" if en else "🔙 رجوع إلى قائمة الفصول",
+        callback_data=f"cl_{src_short}", style="primary",
+    )])
     return InlineKeyboardMarkup(rows)
 
 def create_chapters_markup(chs,page=0,ident=None,src="mangalik",uid=None):
