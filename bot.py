@@ -2308,6 +2308,21 @@ def create_single_pdf_nav_markup(index, total, src, uid):
     ])
 
 
+def create_merge_pdf_nav_markup(src, uid, has_next):
+    """Navigation actions attached to a merged PDF."""
+    src_short = source_code(src)
+    en = get_user_language(uid) == "en"
+    rows = [[InlineKeyboardButton(
+        "🔴 Choose a new chapter range" if en else "🔴 اختيار نطاق فصول جديد",
+        callback_data=f"mrg_{src_short}", style="danger",
+    )]]
+    if has_next:
+        rows.append([InlineKeyboardButton(
+            "🔵 Merge next 10 chapters" if en else "🔵 دمج 10 فصول تالية",
+            callback_data=f"mn10_{src_short}", style="primary",
+        )])
+    return InlineKeyboardMarkup(rows)
+
 def create_chapters_markup(chs,page=0,ident=None,src="mangalik",uid=None):
     # Always expose the complete chapter list, including when opened from latest updates.
     latest_mode = bool(uid is not None and user_data.get(uid,{}).get("latest_mode"))
@@ -3608,6 +3623,47 @@ async def unified_callback(client,callback):
         except: pass
         return
 
+    if data.startswith("mn10_"):
+        src_short = data.split("_", 1)[1]
+        src = source_from_code(src_short)
+        state = user_data.get(uid, {})
+        nav = state.get("merge_navigation") or {}
+        chs = state.get("chapters", [])
+        if not src or nav.get("src") != src or not chs:
+            await callback.answer("⚠️ لا توجد فصول تالية متاحة", show_alert=True)
+            return
+        start_index = int(nav.get("next_index", len(chs)))
+        next_batch = chs[start_index:start_index + 10]
+        if not next_batch:
+            await callback.answer("✅ لا توجد فصول أخرى", show_alert=True)
+            return
+        def _merge_nav_number(chapter):
+            raw = str(
+                chapter.get("number") or chapter.get("num_str")
+                or chapter.get("display_text") or chapter.get("title") or ""
+            ) if isinstance(chapter, dict) else str(chapter or "")
+            match = re.search(r"(?<!\\d)(\\d+(?:\\.\\d+)?)(?!\\d)", raw)
+            return match.group(1) if match else None
+        first_number = _merge_nav_number(next_batch[0])
+        last_number = _merge_nav_number(next_batch[-1])
+        if not first_number or not last_number:
+            await callback.answer("⚠️ تعذر تحديد أرقام الفصول التالية", show_alert=True)
+            return
+        state["awaiting_merge_range"] = {
+            "src": src, "ident": state.get("identifier"), "chapters": chs,
+            "preset_selected": next_batch, "preset_start": first_number,
+            "preset_end": last_number,
+        }
+        await callback.answer("⏳ جاري تجهيز الفصول التالية")
+        class _MergeNextMessage:
+            from_user = callback.from_user
+            chat = callback.message.chat
+            text = "NEXT10"
+            async def reply_text(self, *args, **kwargs):
+                return await callback.message.reply_text(*args, **kwargs)
+        await handle_all_text(client, _MergeNextMessage())
+        return
+
     if data.startswith("mrg_"):
         src_short=data.split("_")[1]; src=source_from_code(src_short)
         if not src: await callback.answer("⚠️"); return
@@ -4200,30 +4256,41 @@ async def handle_all_text(client,message):
         return
 
     if user_data.get(uid, {}).get('awaiting_merge_range'):
-        m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*$', message.text.strip())
-        if not m: await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10.")); return
-
-        # Compare chapter numbers as decimal strings, not floats.
-        # An integer range such as 1-10 must include 1.1, 1.2, 2.5, etc.
+        info = user_data[uid]['awaiting_merge_range']
         from decimal import Decimal, InvalidOperation
-        start_num, end_num = Decimal(m.group(1)), Decimal(m.group(2))
-        if start_num > end_num: start_num, end_num = end_num, start_num
-        info = user_data[uid]['awaiting_merge_range']; src, ident, chs = info['src'], info['ident'], info['chapters']
-        selected = []
-        for ch in chs:
-            try:
-                raw_num = str(
-                    ch.get("number") or ch.get("num_str")
-                    or ch.get("display_text") or ch.get("title") or ""
-                ) if isinstance(ch, dict) else str(ch or "")
-                match_num = re.search(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", raw_num)
-                if not match_num:
+        src, ident, chs = info['src'], info['ident'], info['chapters']
+        selected_indices = []
+        if info.get("preset_selected") is not None:
+            selected = list(info["preset_selected"])
+            start_num = Decimal(str(info["preset_start"]))
+            end_num = Decimal(str(info["preset_end"]))
+            selected_ids = {id(ch) for ch in selected}
+            selected_indices = [i for i, ch in enumerate(chs) if id(ch) in selected_ids]
+        else:
+            m = re.match(r'^\\s*(\\d+(?:\\.\\d+)?)\\s*[-–]\\s*(\\d+(?:\\.\\d+)?)\\s*$', (message.text or "").strip())
+            if not m:
+                await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10."))
+                return
+            # Compare chapter numbers as decimal strings, not floats.
+            # An integer range such as 1-10 must include 1.1, 1.2, 2.5, etc.
+            start_num, end_num = Decimal(m.group(1)), Decimal(m.group(2))
+            if start_num > end_num: start_num, end_num = end_num, start_num
+            selected = []
+            for chapter_index, ch in enumerate(chs):
+                try:
+                    raw_num = str(
+                        ch.get("number") or ch.get("num_str")
+                        or ch.get("display_text") or ch.get("title") or ""
+                    ) if isinstance(ch, dict) else str(ch or "")
+                    match_num = re.search(r"(?<!\\d)(\\d+(?:\\.\\d+)?)(?!\\d)", raw_num)
+                    if not match_num:
+                        continue
+                    chapter_num = Decimal(match_num.group(1))
+                    if start_num <= chapter_num <= end_num:
+                        selected.append(ch)
+                        selected_indices.append(chapter_index)
+                except (InvalidOperation, ValueError, TypeError):
                     continue
-                chapter_num = Decimal(match_num.group(1))
-                if start_num <= chapter_num <= end_num:
-                    selected.append(ch)
-            except (InvalidOperation, ValueError, TypeError):
-                continue
         count = len(selected); mmax = PDF_MAX_CHAPTERS
         if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
         if not is_vip(uid):
@@ -4374,8 +4441,19 @@ async def handle_all_text(client,message):
             )
             safe_title = re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title)).strip()[:50] or "manga"
             try:
-                await send_pdf_direct(chat_id=message.chat.id, document=buf, file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
-                    caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm)
+                merge_nav_markup = create_merge_pdf_nav_markup(
+                    src, uid, bool(selected_indices and selected_indices[-1] + 1 < len(chs))
+                )
+                await send_pdf_direct(
+                    chat_id=message.chat.id, document=buf,
+                    file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
+                    caption=f"🧩 ملف مدمج\\n\\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\\n📖 {start_num:g} → {end_num:g}\\n📄 {total_images}",
+                    progress_message=lm, reply_markup=merge_nav_markup,
+                )
+                if selected_indices:
+                    user_data[uid]["merge_navigation"] = {
+                        "src": src, "next_index": selected_indices[-1] + 1,
+                    }
                 increment_download_count(uid)
             except Exception as upload_error:
                 refund_merge(uid, count)
