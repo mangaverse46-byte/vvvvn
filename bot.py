@@ -4267,7 +4267,7 @@ async def handle_all_text(client,message):
             selected_ids = {id(ch) for ch in selected}
             selected_indices = [i for i, ch in enumerate(chs) if id(ch) in selected_ids]
         else:
-            m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)
+            m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$', (message.text or '').strip())
             if not m:
                 await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10."))
                 return
