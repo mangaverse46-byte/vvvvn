@@ -2387,8 +2387,15 @@ async def download_image_bytesio(url,referer=None):
     return None
 
 def format_manga_bio(description):
-    """Render the source-provided manga bio as a Telegram blockquote."""
-    description = str(description or "").strip()
+    """Render clean source text inside a Telegram blockquote."""
+    description = html.unescape(str(description or ""))
+    # Sources may return HTML paragraphs/entities; remove markup before escaping
+    # so tags such as <p> never appear literally inside the quote.
+    description = re.sub(r"(?i)<br\\s*/?>", "\\n", description)
+    description = re.sub(r"(?is)</p>\\s*<p[^>]*>", "\\n\\n", description)
+    description = re.sub(r"(?is)<[^>]+>", "", description)
+    description = re.sub(r"[ \\t]+", " ", description)
+    description = re.sub(r"\\n{3,}", "\\n\\n", description).strip()
     return f"<blockquote>{html.escape(description)}</blockquote>" if description else ""
 
 
