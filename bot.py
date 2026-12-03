@@ -3642,7 +3642,7 @@ async def unified_callback(client,callback):
                 chapter.get("number") or chapter.get("num_str")
                 or chapter.get("display_text") or chapter.get("title") or ""
             ) if isinstance(chapter, dict) else str(chapter or "")
-            match = re.search(r"(?<!\\d)(\\d+(?:\\.\\d+)?)(?!\\d)", raw)
+            match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", raw)
             return match.group(1) if match else None
         first_number = _merge_nav_number(next_batch[0])
         last_number = _merge_nav_number(next_batch[-1])
@@ -4267,7 +4267,682 @@ async def handle_all_text(client,message):
             selected_ids = {id(ch) for ch in selected}
             selected_indices = [i for i, ch in enumerate(chs) if id(ch) in selected_ids]
         else:
-            m = re.match(r'^\\s*(\\d+(?:\\.\\d+)?)\\s*[-–]\\s*(\\d+(?:\\.\\d+)?)\\s*$', (message.text or "").strip())
+            m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*, (message.text or "").strip())
+            if not m:
+                await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10."))
+                return
+            # Compare chapter numbers as decimal strings, not floats.
+            # An integer range such as 1-10 must include 1.1, 1.2, 2.5, etc.
+            start_num, end_num = Decimal(m.group(1)), Decimal(m.group(2))
+            if start_num > end_num: start_num, end_num = end_num, start_num
+            selected = []
+            for chapter_index, ch in enumerate(chs):
+                try:
+                    raw_num = str(
+                        ch.get("number") or ch.get("num_str")
+                        or ch.get("display_text") or ch.get("title") or ""
+                    ) if isinstance(ch, dict) else str(ch or "")
+                    match_num = re.search(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", raw_num)
+                    if not match_num:
+                        continue
+                    chapter_num = Decimal(match_num.group(1))
+                    if start_num <= chapter_num <= end_num:
+                        selected.append(ch)
+                        selected_indices.append(chapter_index)
+                except (InvalidOperation, ValueError, TypeError):
+                    continue
+        count = len(selected); mmax = PDF_MAX_CHAPTERS
+        if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
+        if not is_vip(uid):
+            remaining = get_merge_remaining(uid)
+            if remaining < count: await message.reply_text(translate_ui_text(uid,f"💳 رصيد الدمج غير كافٍ.\nالمطلوب: {count} فصل.\nالمتاح: {int(remaining)} فصل.\nيمكنك تجديد الرصيد أو ترقية حسابك إلى VIP.")); return
+        if not settings.get("allow_parallel_downloads", False):
+            if is_downloading(uid) or not try_lock_download(uid): await message.reply_text(translate_ui_text(uid,"⏳ يوجد تحميل آخر قيد التنفيذ.\nانتظر حتى يكتمل ثم حاول مجدداً.")); return
+        locked = not settings.get("allow_parallel_downloads", False)
+        try:
+            success, rem = try_deduct_merge(uid, count)
+            if not success: await message.reply_text(translate_ui_text(uid,"❌ تعذّر بدء تحميل الفصل.\nلم يتم خصم الرصيد؛ حاول مرة أخرى بعد قليل.")); return
+            user_data[uid].pop('awaiting_merge_range', None)
+            title = user_data[uid].get('title', 'مانجا')
+            lm = await message.reply_text(translate_ui_text(uid,f"🧩 بدأ تجهيز ملف دمج الفصول\n📚 النطاق: {start_num:g} → {end_num:g}\n🔢 عدد الفصول: {count}\n⏳ يرجى الانتظار..."))
+            total_images = 0
+            api = await asyncio.to_thread(get_source,src)
+
+            # Extract two chapters concurrently and stream completed chapters
+            # to the PDF downloader in their original order.
+            progress = {"done": 0, "ok": 0, "images": 0}
+            extraction_failures = []
+            extraction_errors = [None] * count
+            extracted_groups = [None] * count
+            extraction_events = [asyncio.Event() for _ in range(count)]
+            extraction_sem = asyncio.Semaphore(2)
+            progress_lock = asyncio.Lock()
+
+            await lm.edit_text(
+                translate_ui_text(uid, f"🧩 استخراج الفصول\n📚 المكتمل: 0/{count}\n✅ الناجح: 0\n🖼️ الصور المستخرجة: 0")
+            )
+
+            async def extract_merge_chapter(index, chapter):
+                chapter_label = str(
+                    chapter.get("display_text") or chapter.get("number")
+                    or chapter.get("title") or index + 1
+                ) if isinstance(chapter, dict) else str(index + 1)
+                try:
+                    async with extraction_sem:
+                        urls = await api.get_chapter_images_async(chapter)
+                    if not urls:
+                        raise RuntimeError("تعذر تحميل صور الفصل حالياً")
+                    extracted_groups[index] = urls
+                except Exception as exc:
+                    extraction_errors[index] = str(exc)
+                    extraction_failures.append((chapter_label, str(exc)))
+                    print(
+                        f"[Merge extraction] FAILED user={uid} chapter={chapter_label} "
+                        f"error={type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+                finally:
+                    extraction_events[index].set()
+                    async with progress_lock:
+                        progress["done"] += 1
+                        if extracted_groups[index]:
+                            progress["ok"] += 1
+                            progress["images"] += len(extracted_groups[index])
+                        try:
+                            await lm.edit_text(
+                                translate_ui_text(
+                                    uid,
+                                    f"🧩 استخراج الفصول\n📚 المكتمل: {progress['done']}/{count}"
+                                    f"\n✅ الناجح: {progress['ok']}\n🖼️ الصور المستخرجة: {progress['images']}"
+                                )
+                            )
+                        except Exception:
+                            pass
+
+            extraction_tasks = [
+                asyncio.create_task(extract_merge_chapter(index, chapter))
+                for index, chapter in enumerate(selected)
+            ]
+
+            async def ordered_chapter_groups():
+                """Yield each extracted chapter as soon as its turn is ready."""
+                try:
+                    for index in range(count):
+                        await extraction_events[index].wait()
+                        group = extracted_groups[index]
+                        if not group:
+                            reason = extraction_errors[index] or "لم يتم استخراج روابط الصور"
+                            raise RuntimeError(
+                                f"فشل استخراج الفصل {index + 1}: {reason}"
+                            )
+                        yield group
+                    await asyncio.gather(*extraction_tasks)
+                finally:
+                    for task in extraction_tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*extraction_tasks, return_exceptions=True)
+            async def update_merge_download_progress(current, total, completed):
+                percent = min(100, int(completed * 100 / max(1, total)))
+                filled = min(10, percent // 10)
+                bar = "▰" * filled + "▱" * (10 - filled)
+                if completed >= total:
+                    status = "✅ اكتمل تنزيل جميع الفصول"
+                else:
+                    status = f"⬇️ جاري تنزيل صور الفصل {current} من {total}"
+                try:
+                    async with progress_lock:
+                        await lm.edit_text(
+                            translate_ui_text(
+                                uid,
+                                f"🧩 تجهيز ملف الفصول المدمجة\n{status}\n\n{bar} {percent}%"
+                                f"\n🔎 استخراج الفصول: {progress['done']}/{count}"
+                                f"\n📚 الفصول التي اكتمل تنزيلها: {completed}/{total}"
+                            )
+                        )
+                except Exception:
+                    pass
+
+            # Image downloads start as soon as the next chapter's URLs are ready,
+            # while the following chapters continue extracting in the background.
+            pipeline_error = None
+            try:
+                buf = await download_images_parallel(
+                    ordered_chapter_groups(), client=client, concurrency=8,
+                    progress_callback=update_merge_download_progress,
+                    expected_chapters=count,
+                )
+                total_images = progress["images"]
+            except Exception as pdf_error:
+                pipeline_error = str(pdf_error)
+                total_images = progress["images"]
+                print(
+                    f"[Merge pipeline] FAILED user={uid} chapters={count} "
+                    f"images={total_images} error={type(pdf_error).__name__}: {pdf_error}",
+                    flush=True,
+                )
+                buf = None
+            if not buf:
+                refund_merge(uid, count)
+                detail = ("\n" + pipeline_error[:180]) if pipeline_error else ""
+                await lm.edit_text(
+                    translate_ui_text(
+                        uid,
+                        "❌ فشل تجهيز ملف دمج الفصول.\nتمت إعادة الرصيد إلى حسابك."
+                        + detail
+                    ),
+                    parse_mode=None,
+                )
+                return
+            await lm.edit_text(
+                translate_ui_text(uid,"📤 يتم إرسال الملف إلى تيليجرام...\n\n") +
+                translate_ui_text(uid,"⚡ نسبة الإنجاز: 0%\n") +
+                translate_ui_text(uid,f"📦 الحجم المرسل: 0.0 MB من {buf.getbuffer().nbytes / (1024 * 1024):.1f} MB")
+            )
+            safe_title = re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title)).strip()[:50] or "manga"
+            try:
+                merge_nav_markup = create_merge_pdf_nav_markup(
+                    src, uid, bool(selected_indices and selected_indices[-1] + 1 < len(chs))
+                )
+                await send_pdf_direct(
+                    chat_id=message.chat.id, document=buf,
+                    file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
+                    caption=f"🧩 ملف مدمج\\n\\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\\n📖 {start_num:g} → {end_num:g}\\n📄 {total_images}",
+                    progress_message=lm, reply_markup=merge_nav_markup,
+                )
+                if selected_indices:
+                    user_data[uid]["merge_navigation"] = {
+                        "src": src, "next_index": selected_indices[-1] + 1,
+                    }
+                increment_download_count(uid)
+            except Exception as upload_error:
+                refund_merge(uid, count)
+                print(f"[MTProto upload] {type(upload_error).__name__}: {upload_error}", flush=True)
+                await lm.edit_text(
+                    "❌ تعذّر رفع ملف PDF إلى تيليجرام.\\n"
+                    "تم إرجاع رصيد الدمج إلى حسابك؛ حاول مرة أخرى لاحقاً."
+                )
+                return
+            finally:
+                try: buf.close()
+                except Exception: pass
+                del buf
+                gc.collect()
+            try: await lm.delete()
+            except: pass
+        finally:
+            if locked: unlock_download(uid)
+        return
+
+    gs = user_data.get(uid, {}).get("gift_link_step")
+    if gs:
+        try:
+            val = int(message.text.strip())
+            if val < 0: raise ValueError
+        except: await message.reply_text("🔢 المدخل غير صحيح\nأرسل رقماً صحيحاً فقط، ثم حاول مجدداً."); return
+        if gs == "single":
+            user_data[uid]["gift_link_single"] = val; user_data[uid]["gift_link_step"] = "merge"
+            await message.reply_text(f"✅ فردي: {val}\n\n🧩 المدمجة؟\n(0 للتخطي)\n\n/cancel"); return
+        if gs == "merge":
+            user_data[uid]["gift_link_merge"] = val; user_data[uid]["gift_link_step"] = "max"
+            await message.reply_text(f"✅ دمج: {val}\n\n👥 الحد الأقصى؟\n(>0)\n\n/cancel"); return
+        if gs == "max":
+            if val <= 0: await message.reply_text("👥 عدد المستخدمين يجب أن يكون أكبر من صفر. أرسل رقماً موجباً."); return
+            user_data[uid]["gift_link_max"] = val; user_data[uid]["gift_link_step"] = "expiry"
+            await message.reply_text(f"✅ {val}\n\n⏰ الوحدة:", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏰ ساعة", callback_data="gift_expiry_hours"), InlineKeyboardButton("⏱️ دقيقة", callback_data="gift_expiry_minutes")],[InlineKeyboardButton("❌ إغلاق", callback_data="close_list")]])); return
+        if gs == "expiry_value":
+            if val <= 0: await message.reply_text("⏳ مدة صلاحية الرابط يجب أن تكون أكبر من صفر. أرسل قيمة موجبة."); return
+            unit = user_data[uid].get("gift_expiry_unit", "hours"); seconds = val * 3600 if unit == "hours" else val * 60
+            expires_at = time.time() + seconds
+            single = user_data[uid]["gift_link_single"]; merge = user_data[uid]["gift_link_merge"]; max_users = user_data[uid]["gift_link_max"]
+            code = create_gift_link(single, merge, max_users, expires_at, uid)
+            bot = BOT_USERNAME or "bot"; link = f"https://t.me/{bot}?start=gift_{code}"
+            unit_name = "ساعة" if unit == "hours" else "دقيقة"
+            await message.reply_text(
+                f"✅ تم إنشاء الرابط\n\n🔗 {link}\n\n📖 {single}\n🧩 {merge}\n👥 {max_users}\n⏰ {val} {unit_name}",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📤 مشاركة", url=f"https://t.me/share/url?url={quote(link)}&text={quote('🎁 هدية!')}")],[InlineKeyboardButton("⚙️ إدارة", callback_data=f"admin_gift_manage_{code}")],[InlineKeyboardButton("❌ إغلاق", callback_data="close_list")]]))
+            user_data.pop(uid, None); return
+
+    if user_data.get(uid, {}).get("awaiting_gift_allowed_users"):
+        code = user_data[uid]["awaiting_gift_allowed_users"]; ids = []
+        for tok in re.split(r'[\s,]+', message.text.strip()):
+            if not tok: continue
+            try:
+                if tok.startswith("@"): continue
+                user_id = int(tok)
+                if user_id > 0: ids.append(user_id)
+            except: pass
+        if not ids: await message.reply_text("⚠️ لم أتعرف على أي مستخدم.\nأرسل آيديات تيليجرام الرقمية فقط، مفصولة بمسافة أو فاصلة."); return
+        set_gift_allowed_users(code, ids); user_data.pop(uid, None)
+        await message.reply_text(f"✅ {len(ids)} مستخدم", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️", callback_data=f"admin_gift_manage_{code}")],[InlineKeyboardButton("❌", callback_data="close_list")]])); return
+    if user_data.get(uid, {}).get("awaiting_gift_channel"):
+        code = user_data[uid]["awaiting_gift_channel"]; ch = message.text.strip()
+        if not (ch.startswith("@") or ch.startswith("-100")): await message.reply_text("📢 معرّف القناة غير صحيح.\nأرسل @username أو آيدي القناة الذي يبدأ بـ -100."); return
+        try:
+            await client.get_chat(ch); test = await client.send_message(ch, "✅"); await client.delete_messages(ch, test.message_id)
+        except Exception as e: await message.reply_text(f"❌ {e}"); return
+        set_gift_channel(code, ch); user_data.pop(uid, None)
+        await message.reply_text(f"✅ {ch}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️", callback_data=f"admin_gift_manage_{code}")],[InlineKeyboardButton("❌", callback_data="close_list")]])); return
+    if user_data.get(uid, {}).get("awaiting_gift_post_interval"):
+        code = user_data[uid]["awaiting_gift_post_interval"]
+        try:
+            h = int(message.text.strip())
+            if h < 1 or h > 24: raise ValueError
+        except: await message.reply_text("⏰ الفترة غير صحيحة. أرسل عدداً من 1 إلى 24 ساعة."); return
+        set_gift_interval(code, h); user_data.pop(uid, None)
+        await message.reply_text(f"✅ كل {h} ساعة", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️", callback_data=f"admin_gift_manage_{code}")],[InlineKeyboardButton("❌", callback_data="close_list")]])); return
+
+    if not is_admin_any(uid): return
+
+    if user_data.get(uid,{}).get("awaiting_app_message_link"):
+        link = message.text.strip()
+        if not _parse_telegram_post_link(link):
+            await message.reply_text(
+                "⚠️ الرابط غير صحيح. أرسل رابط منشور تيليجرام مثل:\n"
+                "https://t.me/MangaVirus2/159 أو https://t.me/c/123456789/159"
+            )
+            return
+        settings["app_message_link"] = link
+        save_settings()
+        user_data.pop(uid, None)
+        await message.reply_text(
+            "✅ تم حفظ رابط تطبيق البوت. سيظهر زر «📲 تطبيق بوت» في القائمة الرئيسية."
+        )
+        return
+    if user_data.get(uid,{}).get("awaiting_tutorial_video_url"):
+        link = message.text.strip()
+        if not re.match(r"^https?://\S+$", link, re.IGNORECASE):
+            await message.reply_text("⚠️ أرسل رابطاً صحيحاً يبدأ بـ https:// أو http://.")
+            return
+        settings["tutorial_video_url"] = link
+        save_settings()
+        user_data.pop(uid, None)
+        await message.reply_text(
+            "✅ تم حفظ رابط الفيديو التعليمي. سيظهر زر «🎬 آخر فيديو تعليمي» في القائمة الرئيسية."
+        )
+        return
+
+    if user_data.get(uid,{}).get("awaiting_merge_limit"):
+        try:
+            v=int(message.text.strip())
+            if v<2: await message.reply_text("🧩 حد الدمج يجب أن يكون 2 على الأقل. أرسل قيمة أكبر أو تساوي 2."); return
+            settings["merge_daily_limit"]=v; save_settings(); user_data.pop(uid,None)
+            await message.reply_text(f"✅ {v}")
+        except: await message.reply_text("🔢 قيمة حد الدمج غير صالحة. أرسل رقماً صحيحاً لا يقل عن 2.")
+        return
+    if user_data.get(uid,{}).get("awaiting_merge_max"):
+        try:
+            v=int(message.text.strip())
+            if v<2 or v>PDF_MAX_CHAPTERS:
+                await message.reply_text("⚠️ الحد المسموح من 2 إلى 10"); return
+            settings["merge_max_per_file"]=v; save_settings(); user_data.pop(uid,None)
+            await message.reply_text(f"✅ الحد لكل ملف: {v}")
+        except: await message.reply_text("🔢 قيمة حد الفصول في الملف غير صالحة. أرسل رقماً ضمن الحد المسموح.")
+        return
+    if user_data.get(uid,{}).get("awaiting_daily_amount"):
+        try:
+            v=int(message.text.strip())
+            if v<=0: raise ValueError
+            settings["daily_reward_amount"]=v; save_settings(); user_data.pop(uid,None)
+            await message.reply_text(f"✅ {v}")
+        except: await message.reply_text("🔢 عدد الفصول اليومي غير صالح. أرسل رقماً أكبر من صفر.")
+        return
+    if user_data.get(uid,{}).get("awaiting_ref_single_amount"):
+        try: settings["referral_bonus_single"]=int(message.text.strip()); save_settings(); user_data.pop(uid,None); await message.reply_text("🔗 تم تحديث مكافأة الإحالة للفصول الفردية بنجاح.")
+        except: await message.reply_text("🔢 قيمة مكافأة الإحالة الفردية غير صحيحة. أرسل رقماً صحيحاً.")
+        return
+    if user_data.get(uid,{}).get("awaiting_ref_merge_amount"):
+        try: settings["referral_bonus_merge"]=int(message.text.strip()); save_settings(); user_data.pop(uid,None); await message.reply_text("🧩 تم تحديث مكافأة الإحالة للفصول المدمجة بنجاح.")
+        except: await message.reply_text("🔢 قيمة مكافأة الإحالة للدمج غير صحيحة. أرسل رقماً صحيحاً.")
+        return
+    if user_data.get(uid,{}).get("awaiting_merge_gift_one_id"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        user_data[uid]={"awaiting_merge_gift_one_amount":tid}; await message.reply_text(f"👤 تم تحديد المستخدم {tid}\n🎁 أرسل عدد فصول الدمج التي تريد إضافتها له:"); return
+    if user_data.get(uid,{}).get("awaiting_merge_gift_one_amount"):
+        try: a=int(message.text.strip())
+        except: await message.reply_text("🔢 عدد فصول الدمج غير صالح. أرسل رقماً صحيحاً."); return
+        tid=user_data[uid]["awaiting_merge_gift_one_amount"]; add_merge_bonus(tid,a)
+        await message.reply_text(f"🧩 تمت إضافة {a} من فصول الدمج إلى المستخدم {tid}.")
+        try: await client.send_message(tid,f"🧩 +{a} دمج")
+        except: pass
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_merge_gift_all"):
+        try: a=int(message.text.strip())
+        except: await message.reply_text("🔢 عدد الهدية غير صالح. أرسل رقماً صحيحاً."); return
+        await message.reply_text(f"🎁 جارٍ توزيع {a} من فصول الدمج على جميع المستخدمين...\nيرجى الانتظار حتى تظهر نتيجة الإرسال.")
+        s=f=0
+        for u in get_all_user_ids():
+            try:
+                add_merge_bonus(u,a)
+                try: await client.send_message(u,f"🧩 +{a} دمج"); s+=1
+                except: f+=1
+                await asyncio.sleep(0.05)
+            except: f+=1
+        user_data.pop(uid,None); await message.reply_text(f"🎉 اكتمل توزيع هدية الدمج\n✅ وصل إلى: {s} مستخدم\n❌ تعذّر الإرسال إلى: {f} مستخدم"); return
+    if user_data.get(uid,{}).get("awaiting_vip_contact"):
+        t=message.text.strip()
+        if t.startswith("@") and len(t)>=4: settings["vip_contact_second"]=t; save_settings(); user_data.pop(uid,None); await message.reply_text(f"✅ {t}"); return
+        await message.reply_text("👤 اسم المستخدم غير صحيح. أرسل معرفاً يبدأ بـ @ مثل @username."); return
+    if user_data.get(uid,{}).get('awaiting_broadcast'):
+        t=message.text; await message.reply_text("📢 بدأ إرسال الإعلان إلى المستخدمين.\nسأعرض لك عدد الرسائل الناجحة والفاشلة بعد الانتهاء.")
+        s=f=0
+        for u in get_all_user_ids():
+            try: await client.send_message(u,f"📢 إعلان\n\n{t}"); s+=1; await asyncio.sleep(0.05)
+            except: f+=1
+        user_data.pop(uid,None); await message.reply_text(f"📢 اكتمل إرسال الإعلان\n✅ تم الإرسال إلى: {s} مستخدم\n❌ تعذّر الإرسال إلى: {f} مستخدم"); return
+    for k in ['awaiting_bdf','awaiting_welcome_image','awaiting_favorites_image','awaiting_results_image','awaiting_sources_image','awaiting_sub_image']:
+        if user_data.get(uid,{}).get(k): await message.reply_text("🖼️ مطلوب إرسال صورة\nأرسل الصورة كصورة داخل تيليجرام، وليس كنص.\n\nللإلغاء أرسل /cancel"); return
+    if user_data.get(uid,{}).get('awaiting_welcome'):
+        settings["welcome_message"]=message.text; save_settings(); user_data.pop(uid,None); await message.reply_text("👋 تم حفظ رسالة الترحيب الجديدة بنجاح."); return
+    if user_data.get(uid,{}).get('awaiting_sub_channel_add'):
+        ch=message.text.strip(); ch=ch[1:] if ch.startswith("@") else ch; c2="@"+ch
+        chs=settings.get("force_sub_channels",[])
+        if c2 not in chs: chs.append(c2); settings["force_sub_channels"]=chs; save_settings()
+        user_data.pop(uid,None); await message.reply_text(f"📢 تمت إضافة قناة الاشتراك الإجباري {c2} بنجاح."); return
+    if user_data.get(uid,{}).get("awaiting_sub_btn_name"):
+        ch=user_data[uid]["awaiting_sub_btn_name"]; b=settings.get("force_sub_buttons",{}); b[ch]=message.text.strip()
+        settings["force_sub_buttons"]=b; save_settings(); user_data.pop(uid,None); await message.reply_text("🔘 تم تحديث اسم زر الاشتراك بنجاح."); return
+    if user_data.get(uid,{}).get('awaiting_sub_message'):
+        settings["force_sub_message"]=message.text; save_settings(); user_data.pop(uid,None); await message.reply_text("📢 تم حفظ رسالة الاشتراك الإجباري بنجاح."); return
+    if user_data.get(uid,{}).get("awaiting_single_caption"):
+        txt=message.text
+        if "{chapter}" not in txt and "{title}" not in txt: await message.reply_text("⚠️ {chapter}/{title}"); return
+        settings["single_caption"]=make_quote(txt); save_settings(); user_data.pop(uid,None); await message.reply_text("📄 تم حفظ وصف ملف الفصل الجديد."); return
+    if user_data.get(uid,{}).get("awaiting_reward_amount"):
+        try: settings["daily_reward_amount"]=int(message.text.strip()); save_settings(); user_data.pop(uid,None); await message.reply_text("💰 تم تحديث مكافأة الفصول اليومية بنجاح.")
+        except: await message.reply_text("🔢 قيمة المكافأة اليومية غير صحيحة. أرسل رقماً صحيحاً.")
+        return
+    if user_data.get(uid,{}).get("awaiting_reward_interval"):
+        try:
+            h=int(message.text.strip()); settings["daily_reward_interval"]=h*3600; save_settings(); user_data.pop(uid,None)
+            await message.reply_text(f"✅ {h} ساعة")
+        except: await message.reply_text("⏰ مدة التجديد غير صحيحة. أرسل عدد ساعات صحيحاً.")
+        return
+    if user_data.get(uid,{}).get("awaiting_gift_all"):
+        try: a=int(message.text.strip())
+        except: await message.reply_text("🔢 عدد الفصول المجانية غير صالح. أرسل رقماً صحيحاً."); return
+        await message.reply_text(f"🎁 جارٍ توزيع {a} من الفصول المجانية على المستخدمين...\nيرجى الانتظار حتى يكتمل التوزيع.")
+        s=f=0
+        for u in get_all_user_ids():
+            try:
+                add_bonus(u,a)
+                try: await client.send_message(u,f"🎁 +{a}"); s+=1
+                except: f+=1
+                await asyncio.sleep(0.05)
+            except: f+=1
+        user_data.pop(uid,None); await message.reply_text(f"🎁 اكتمل توزيع الفصول المجانية\n✅ وصل إلى: {s} مستخدم\n❌ تعذّر الإرسال إلى: {f} مستخدم"); return
+    if user_data.get(uid,{}).get("awaiting_gift_one_id"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        user_data[uid]={"awaiting_gift_one_amount":tid}; await message.reply_text(f"👤 تم تحديد المستخدم {tid}\n🎁 أرسل عدد الفصول المجانية التي تريد إضافتها له:"); return
+    if user_data.get(uid,{}).get("awaiting_gift_one_amount"):
+        try: a=int(message.text.strip())
+        except: await message.reply_text("🔢 عدد الفصول المجانية غير صالح. أرسل رقماً صحيحاً."); return
+        tid=user_data[uid]["awaiting_gift_one_amount"]; add_bonus(tid,a)
+        await message.reply_text(f"🎁 تمت إضافة {a} من الفصول المجانية إلى المستخدم {tid}.")
+        try: await client.send_message(tid,f"🎁 +{a}")
+        except: pass
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_reset_user"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        reset_user_balance(tid); await message.reply_text(f"♻️ تم تصفير رصيد المستخدم {tid} بنجاح."); user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_ban_user"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        if tid in OWNER_IDS or tid in ADMINS: await message.reply_text("🛡️ لا يمكن حظر أدمن أو مالك البوت."); user_data.pop(uid,None); return
+        if ban_user(tid): await message.reply_text(f"🚫 تم حظر المستخدم {tid} بنجاح.")
+        else: await message.reply_text("⚠️ لم يتم حظر المستخدم. ربما هو محظور مسبقاً أو آيديه غير صحيح.")
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_unban_user"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        if unban_user(tid): await message.reply_text(f"🔓 تم رفع الحظر عن المستخدم {tid} بنجاح.")
+        else: await message.reply_text("⚠️ لم يتم رفع الحظر. تأكد من أن المستخدم موجود في قائمة المحظورين.")
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_add_admin"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        ok,m=add_added_admin(tid)
+        if ok:
+            await message.reply_text(f"👮 تمت إضافة المستخدم {tid} كمشرف بنجاح.")
+            try: await client.send_message(tid,"👮 تمت إضافتك إلى فريق إدارة البوت.\nيمكنك استخدام /admin لعرض لوحة الأدمن المتاحة لك.")
+            except: pass
+        else: await message.reply_text(f"⚠️ تعذرت إضافة الأدمن: {m}")
+        user_data.pop(uid,None); return
+    plan=user_data.get(uid,{}).get("awaiting_vip_user")
+    if plan:
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        if add_vip(tid,plan):
+            info=get_vip_info(tid); dy=max(0,int((info["expires"]-time.time())//86400))
+            await message.reply_text(f"👑 تم تفعيل VIP للمستخدم {tid}\n📅 الخطة: {VIP_PLAN_NAMES[plan]}\n⏳ المدة المتبقية: {dy} يوم")
+            try: await client.send_message(tid,f"🎉 تم تفعيل اشتراك VIP لك!\n👑 الخطة: {VIP_PLAN_NAMES[plan]}")
+            except: pass
+        else: await message.reply_text("⚠️ تعذّر تفعيل VIP. تحقق من آيدي المستخدم وحالة اشتراكه.")
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_vip_remove"):
+        t=message.text.strip(); tid=None
+        try: tid=int(t)
+        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
+        if remove_vip(tid): await message.reply_text(f"👑 تم إلغاء اشتراك VIP للمستخدم {tid}.")
+        else: await message.reply_text("⚠️ لم يتم إلغاء VIP. قد لا يكون المستخدم مشتركاً حالياً.")
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_bot_token"):
+        parts=[p.strip() for p in message.text.strip().split("|")]
+        if len(parts)!=3: await message.reply_text("🤖 صيغة إضافة البوت غير صحيحة. أرسل البيانات بهذا الترتيب:\nاسم البوت | التوكن | آيدي الهدف"); return
+        bn,tk,tid_s=parts
+        try: target_id=int(tid_s)
+        except: await message.reply_text("🆔 آيدي الهدف غير صحيح. أرسل آيدياً رقمياً."); return
+        await message.reply_text("🔎 جارٍ التحقق من توكن البوت عبر تيليجرام...\nيرجى الانتظار.")
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(f"https://api.telegram.org/bot{tk}/getMe",timeout=10) as r:
+                    d=await r.json()
+                    if not d.get("ok"): await message.reply_text("🤖 التوكن غير صالح أو لم يقبله تيليجرام."); user_data.pop(uid,None); return
+                    ru=d["result"].get("username","?")
+        except: await message.reply_text("🌐 تعذّر الاتصال بواجهة تيليجرام للتحقق من التوكن. حاول مرة أخرى."); user_data.pop(uid,None); return
+        ok,m,bid=add_bot_token(tk,bn,uid,target_id=target_id)
+        if ok: await message.reply_text(f"✅ @{ru}")
+        else: await message.reply_text(f"⚠️ {m}")
+        user_data.pop(uid,None); return
+    if user_data.get(uid,{}).get("awaiting_backup_restore"):
+        await message.reply_text("📦 الملف غير صالح\nأرسل نسخة احتياطية بصيغة ZIP."); return
+
+@app.on_message(filters.photo & filters.private)
+async def handle_images(client,message):
+    uid=message.from_user.id
+    if not is_admin_any(uid): return
+    mapping={'awaiting_bdf':('bdf_image','BDF'),'awaiting_welcome_image':('welcome_image','ترحيب'),
+             'awaiting_favorites_image':('favorites_image','مفضلة'),'awaiting_results_image':('results_image','نتائج'),
+             'awaiting_sources_image':('sources_image','مصادر'),'awaiting_sub_image':('force_sub_image','اشتراك')}
+    for key,(field,label) in mapping.items():
+        if user_data.get(uid,{}).get(key):
+            settings[field]=message.photo[-1].file_id; save_settings(); user_data.pop(uid,None)
+            await message.reply_text(f"✅ {label}"); return
+
+@app.on_message(filters.document & filters.private)
+async def handle_documents(client,message):
+    uid=message.from_user.id
+    if not is_admin_any(uid): return
+    fn = message.document.file_name or ""
+    if not fn.lower().endswith(".zip"):
+        if user_data.get(uid,{}).get("awaiting_backup_restore"): await message.reply_text("📦 صيغة الملف غير مدعومة\nيجب أن تكون النسخة الاحتياطية بامتداد ZIP.")
+        return
+    await message.reply_text("📥 بدأ تنزيل النسخة الاحتياطية.\nيرجى الانتظار حتى يكتمل الفحص والاستعادة.")
+    try:
+        tp = await message.download(); ok, r, err = restore_from_zip(tp)
+        try: os.remove(tp)
+        except: pass
+        if ok: await message.reply_text(f"✅ {len(r)}")
+        else: await message.reply_text(f"❌ {err}")
+    except Exception as e: await message.reply_text(f"❌ {e}")
+    user_data.pop(uid, None)
+
+async def check_new_chapters():
+    """Poll the Manga Engine for the newest chapter of VIP members' favorites."""
+    for uid in get_all_user_ids():
+        # Favorites and chapter notifications are a VIP-only feature.
+        if not is_vip(uid) or not is_notifications_enabled(uid):
+            continue
+
+        for fav in get_fav_items(uid):
+            if not fav.get("notify", True):
+                continue
+
+            try:
+                source = fav.get("source")
+                manga_url = fav.get("manga_url") or fav.get("identifier")
+                api = await asyncio.to_thread(get_source, source)
+                info = await asyncio.to_thread(api.get_details, manga_url)
+                chapters = (info or {}).get("chapters") or []
+                if not chapters:
+                    continue
+
+                newest = chapters[0]
+                latest = _chapter_tracking_value(newest)
+                previous = str(fav.get("last_chapter") or "")
+                if not latest:
+                    continue
+
+                # First successful check establishes a baseline without a false alert.
+                if not previous or previous == "0":
+                    set_fav_last_chapter(uid, fav["identifier"], source, latest)
+                    continue
+
+                if latest == previous:
+                    continue
+
+                chapter_title = _chapter_display_value(newest)
+                chapter_url = newest.get("url") if isinstance(newest, dict) else None
+                notification = (
+                    "🆕 فصل جديد متوفر!\n\n"
+                    + "📚 " + str(fav.get("title") or "مانجا") + "\n"
+                    + "📖 " + chapter_title
+                )
+                if chapter_url:
+                    notification += "\n🔗 " + str(chapter_url)
+
+                # Advance the saved chapter only after Telegram confirms delivery.
+                await app.send_message(uid, notification, disable_web_page_preview=True)
+                set_fav_last_chapter(uid, fav["identifier"], source, latest)
+
+            except Exception:
+                # Keep the previous checkpoint so a failed fetch/send is retried next cycle.
+                continue
+
+async def check_vip_expiry():
+    for u in get_expired_vips():
+        try: await app.send_message(int(u),"⚠️ انتهى VIP")
+        except: pass
+        remove_vip(u)
+
+async def periodic_check():
+    while True:
+        await asyncio.sleep(CHECK_INTERVAL)
+        await check_new_chapters(); await check_vip_expiry()
+
+if __name__ == "__main__":
+    async def _bootstrap():
+        global BOT_USERNAME
+        background_tasks = []
+        started = False
+        loop = asyncio.get_running_loop()
+        stop_event = asyncio.Event()
+        installed_signals = []
+
+        def request_shutdown():
+            stop_event.set()
+
+        try:
+            # Handle Ctrl+C explicitly in the active asyncio loop.
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, request_shutdown)
+                    installed_signals.append(sig)
+                except (NotImplementedError, RuntimeError):
+                    pass
+
+            await app.start()
+            started = True
+
+            me = None
+            for attempt in range(1, 4):
+                try:
+                    me = await app.get_me()
+                    break
+                except Exception:
+                    if attempt == 3:
+                        raise
+                    await asyncio.sleep(2)
+
+            BOT_USERNAME = me.username
+
+            background_tasks = [
+                asyncio.create_task(periodic_check(), name="periodic_check"),
+                asyncio.create_task(auto_backup_task(), name="auto_backup_task"),
+                asyncio.create_task(latest_manga_refresh_task(), name="latest_manga_refresh_task"),
+            ]
+
+            print("✅ البوت يعمل عبر aiogram 3. لإيقافه اضغط Ctrl+C", flush=True)
+            polling_task = asyncio.create_task(
+                app.dispatcher.start_polling(app.bot, handle_signals=False),
+                name="telegram_polling",
+            )
+            stop_task = asyncio.create_task(stop_event.wait(), name="shutdown_signal")
+            try:
+                done, _ = await asyncio.wait(
+                    (polling_task, stop_task),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                # Surface polling failures instead of leaving the process hanging.
+                if polling_task in done:
+                    await polling_task
+            finally:
+                for task in (polling_task, stop_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(polling_task, stop_task, return_exceptions=True)
+
+        finally:
+            # Remove custom signal handlers before closing the event loop.
+            for sig in installed_signals:
+                try:
+                    loop.remove_signal_handler(sig)
+                except Exception:
+                    pass
+
+            # Cancel and await all background jobs before disconnecting Telegram.
+            for task in background_tasks:
+                if not task.done():
+                    task.cancel()
+            if background_tasks:
+                await asyncio.gather(*background_tasks, return_exceptions=True)
+
+            if started and app.is_connected:
+                try:
+                    await app.stop()
+                except Exception:
+                    pass
+            try:
+                await close_mtproto_uploader()
+            except Exception:
+                pass
+
+    try:
+        app.run(_bootstrap())
+    except KeyboardInterrupt:
+        # A fallback for interrupts received before the async handlers are ready.
+        print("\n🛑 تم إيقاف البوت.", flush=True)
+, (message.text or "").strip())
             if not m:
                 await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10."))
                 return
@@ -4282,7 +4957,7 @@ async def handle_all_text(client,message):
                         ch.get("number") or ch.get("num_str")
                         or ch.get("display_text") or ch.get("title") or ""
                     ) if isinstance(ch, dict) else str(ch or "")
-                    match_num = re.search(r"(?<!\\d)(\\d+(?:\\.\\d+)?)(?!\\d)", raw_num)
+                    match_num = re.search(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", raw_num)
                     if not match_num:
                         continue
                     chapter_num = Decimal(match_num.group(1))
