@@ -10,7 +10,7 @@ from urllib.parse import quote, urljoin, unquote
 from aiogram3_runtime import LegacyFilters as filters, make_legacy_app, make_inline_keyboard, create_bot, as_input_file
 import signal
 from aiogram.types import InlineKeyboardButton as _TelegramInlineKeyboardButton
-from telethon import TelegramClient
+from telethon import TelegramClient, Button as TelethonButton
 InlineKeyboardMarkup = make_inline_keyboard
 
 BUTTON_CATALOG = {}
@@ -925,6 +925,27 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
             lambda: asyncio.create_task(update_progress(current, total))
         )
 
+    # Attach navigation buttons during the MTProto upload itself. Editing the
+    # message afterward through the Bot API is unreliable for MTProto messages.
+    telethon_buttons = None
+    if reply_markup and getattr(reply_markup, "inline_keyboard", None):
+        telethon_buttons = [
+            [
+                TelethonButton.inline(
+                    str(button.text),
+                    data=(
+                        button.callback_data.encode("utf-8")
+                        if isinstance(button.callback_data, str)
+                        else button.callback_data
+                    ),
+                )
+                for button in row
+                if getattr(button, "callback_data", None) is not None
+            ]
+            for row in reply_markup.inline_keyboard
+        ]
+        telethon_buttons = [row for row in telethon_buttons if row]
+
     uploaded = await _mtproto_client.send_file(
         entity=int(chat_id),
         file=document,
@@ -933,16 +954,8 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
         file_name=file_name,
         parse_mode="html",
         progress_callback=progress_callback,
+        buttons=telethon_buttons,
     )
-    if reply_markup and uploaded:
-        try:
-            await app.edit_message_reply_markup(
-                chat_id=int(chat_id),
-                message_id=int(uploaded.id),
-                reply_markup=reply_markup,
-            )
-        except Exception as markup_error:
-            print(f"[PDF navigation] markup failed message={getattr(uploaded, 'id', 0)} error={markup_error}", flush=True)
     return uploaded
 
 
