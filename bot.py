@@ -3374,7 +3374,7 @@ async def unified_callback(client,callback):
         if not chs: return
         user_data[uid]['page']=pg; m,p2,tot=create_chapters_markup(chs,pg,ident,src,uid)
         base=user_data[uid].get('base_caption'); txt=(base+f"\n\n📄 {p2+1}/{tot}") if base else f"📄 {p2+1}/{tot}"
-        try: await msg.edit_caption(caption=txt,reply_markup=m)
+        try: await msg.edit_caption(caption=txt,reply_markup=m,parse_mode="HTML")
         except:
             try: await msg.delete()
             except: pass
