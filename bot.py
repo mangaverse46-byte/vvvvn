@@ -780,7 +780,7 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
     buf.seek(0)
     print(
         f"[PDF assembly] SUCCESS pages={expected_images} "
-        f"chapters={len(chapter_groups)} bytes={buf.getbuffer().nbytes}",
+        f"chapters={chapter_total} bytes={buf.getbuffer().nbytes}",
         flush=True,
     )
     return buf
