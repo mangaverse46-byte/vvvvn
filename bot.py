@@ -4096,7 +4096,7 @@ async def handle_all_text(client,message):
         return
 
     if user_data.get(uid, {}).get('awaiting_merge_range'):
-        m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*$', message.text.strip())
+        m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$', (message.text or '').strip())
         if not m: await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10.")); return
         start_num, end_num = float(m.group(1)), float(m.group(2))
         if start_num > end_num: start_num, end_num = end_num, start_num
