@@ -2668,7 +2668,7 @@ async def _show_chapters_balance(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
     if is_vip(uid):
         info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
-        await msg.reply_text(translate_ui_text(uid,f"📊 رصيد الفصول\n\n👑 أنت VIP!\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n\n✨ تحميل غير محدود"), reply_markup=kb); return
+        await safe_edit(msg,translate_ui_text(uid,f"📊 رصيد الفصول\n\n👑 أنت VIP!\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n\n✨ تحميل غير محدود"), kb); return
     rec=get_daily_usage(uid); base=get_user_base(uid); bonus=int(rec.get("bonus",0))
     used=int(rec.get("used",0)); total=base+bonus; rem=max(0,total-used)
     mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mused=int(rec.get("merge_used",0))
@@ -2717,7 +2717,7 @@ async def _show_vip_details(client,msg,uid):
     if is_vip(uid):
         info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
         exp=time.strftime("%Y-%m-%d %H:%M",time.localtime(info["expires"]))
-        await msg.reply_text(translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), reply_markup=kb)
+        await safe_edit(msg,translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), kb)
     else: await safe_edit(msg,translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), kb)
 
 async def _show_daily_timer(client,msg,uid):
