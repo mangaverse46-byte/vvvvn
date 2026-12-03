@@ -4127,19 +4127,28 @@ async def handle_all_text(client,message):
     if user_data.get(uid, {}).get('awaiting_merge_range'):
         m = re.match(r'^\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*$', message.text.strip())
         if not m: await message.reply_text(translate_ui_text(uid,"🔢 صيغة نطاق الفصول غير صحيحة.\nأرسل رقم البداية ثم شرطة ثم رقم النهاية، مثال: 1-10.")); return
-        start_num, end_num = float(m.group(1)), float(m.group(2))
+
+        # Compare chapter numbers as decimal strings, not floats.
+        # An integer range such as 1-10 must include 1.1, 1.2, 2.5, etc.
+        from decimal import Decimal, InvalidOperation
+        start_num, end_num = Decimal(m.group(1)), Decimal(m.group(2))
         if start_num > end_num: start_num, end_num = end_num, start_num
         info = user_data[uid]['awaiting_merge_range']; src, ident, chs = info['src'], info['ident'], info['chapters']
         selected = []
         for ch in chs:
-            num = None
             try:
-                raw_num = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
-                m2 = re.search(r"(\d+(?:\.\d+)?)", raw_num)
-                if m2: num = float(m2.group(1))
-            except: pass
-            if num is not None and start_num <= num <= end_num: selected.append(ch)
-        if not selected: await message.reply_text(translate_ui_text(uid,"📚 لم يتم العثور على فصول ضمن هذا النطاق.\nتحقق من أرقام الفصول وأرسل نطاقاً آخر.")); return
+                raw_num = str(
+                    ch.get("number") or ch.get("num_str")
+                    or ch.get("display_text") or ch.get("title") or ""
+                ) if isinstance(ch, dict) else str(ch or "")
+                match_num = re.search(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", raw_num)
+                if not match_num:
+                    continue
+                chapter_num = Decimal(match_num.group(1))
+                if start_num <= chapter_num <= end_num:
+                    selected.append(ch)
+            except (InvalidOperation, ValueError, TypeError):
+                continue
         count = len(selected); mmax = PDF_MAX_CHAPTERS
         if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
         if not is_vip(uid):
