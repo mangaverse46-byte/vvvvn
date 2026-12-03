@@ -2662,11 +2662,7 @@ async def _show_my_account(client,msg,uid,edit=False):
     except: un="—"
     text=translate_ui_text(uid, (f"👤 حسابي\n\n{type_line}\n\n🆔 المعرّف: {uid}\n📝 اليوزر: {un}\n"
           f"📅 مسجل: {joined}\n⬇️ التحميلات: {get_user_downloads(uid)}"))
-    if edit: await safe_edit(msg, text, _account_keyboard(uid))
-    else:
-        try: await msg.delete()
-        except: pass
-        await msg.reply_text(text,reply_markup=_account_keyboard(uid))
+    await safe_edit(msg, text, _account_keyboard(uid))
 
 async def _show_chapters_balance(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
@@ -2699,7 +2695,7 @@ async def _show_share_link(client,msg,uid):
     kb=InlineKeyboardMarkup([
         [InlineKeyboardButton("📤 Share" if get_user_language(uid)=="en" else "📤 مشاركة",url=f"https://t.me/share/url?url={quote(link)}&text={quote('🎁 Try this bot!' if get_user_language(uid)=='en' else '🎁 جرب هذا البوت!')}")],
         [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-    await msg.reply_text(text,reply_markup=kb)
+    await safe_edit(msg,text,kb)
 
 async def _show_vip_upgrade(client,msg,uid):
     au=None
@@ -2722,11 +2718,11 @@ async def _show_vip_details(client,msg,uid):
         info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
         exp=time.strftime("%Y-%m-%d %H:%M",time.localtime(info["expires"]))
         await msg.reply_text(translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), reply_markup=kb)
-    else: await msg.reply_text(translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), reply_markup=kb)
+    else: await safe_edit(msg,translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), kb)
 
 async def _show_daily_timer(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid): await msg.reply_text(translate_ui_text(uid, "⏰ VIP — بلا انتظار"),reply_markup=kb); return
+    if is_vip(uid): await safe_edit(msg,translate_ui_text(uid, "⏰ VIP — بلا انتظار"),kb); return
     rec=get_daily_usage(uid); base=get_user_base(uid); bonus=int(rec.get("bonus",0))
     rem=max(0,(base+bonus)-int(rec.get("used",0)))
     mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mrem=max(0,(mbase+mbonus)-int(rec.get("merge_used",0)))
@@ -3775,9 +3771,7 @@ async def unified_callback(client,callback):
             await msg.delete(); await msg.reply_text("🎁 هدية دمج لجميع الأعضاء\nأرسل عدد فصول الدمج التي تريد إضافتها لكل مستخدم.\n\nللإلغاء أرسل /cancel")
             user_data[uid]={"awaiting_merge_gift_all":True}; await callback.answer("🎁"); return
         if data=="admin_panel_back":
-            try: await msg.delete()
-            except: pass
-            await msg.reply_text("🛠️ لوحة التحكم الرئيسية",reply_markup=get_admin_panel_kb())
+            await safe_edit(msg,"🛠️ لوحة التحكم الرئيسية",get_admin_panel_kb())
             await callback.answer("🔙"); return
         if data=="sec_broadcast_stats":
             await msg.edit_text(
