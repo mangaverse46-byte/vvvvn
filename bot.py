@@ -4447,7 +4447,7 @@ async def handle_all_text(client,message):
                 await send_pdf_direct(
                     chat_id=message.chat.id, document=buf,
                     file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
-                    caption=f"🧩 ملف مدمج\\n\\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\\n📖 {start_num:g} → {end_num:g}\\n📄 {total_images}",
+                    caption=f"ملف مدمج\n\n<blockquote>{html.escape(str(title or ''))}</blockquote>\nالفصول: {start_num:g} – {end_num:g}\nعدد الصور: {total_images}",
                     progress_message=lm, reply_markup=merge_nav_markup,
                 )
                 if selected_indices:
