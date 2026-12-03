@@ -116,7 +116,7 @@ _SOURCE_CODES = {"mangalik": "m", "mesh": "e", "azora": "a", "lavascans": "l"}
 _API_RESPONSE_CACHE = {}
 _API_CACHE_LOCK = threading.RLock()
 _API_CACHE_TTL = {
-    "sources": 3600, "latest": 300, "search": 90,
+    "sources": 3600, "latest": 300, "latest-chapters": 300, "search": 90,
     "genres": 3600, "genre-manga": 300, "details": 1800,
 }
 _API_CACHE_MAX_ITEMS = 1500
@@ -334,7 +334,39 @@ class MangaSource:
         raw = _request("search", {"source": self.SOURCE, "q": query, "page": page})
         return [_manga(x) for x in _items(raw)]
 
+    def get_latest_chapters(self, page=1, force=False):
+        """Fetch the chapter-feed endpoint used by sources such as MangaDar."""
+        raw = _request(
+            "latest-chapters",
+            {"source": self.SOURCE, "page": page},
+            use_cache=not force,
+        )
+        return [x for x in _items(raw, ("results", "chapters", "items")) if isinstance(x, dict)]
+
     def get_latest_updates(self, page=1, force=False):
+        # MangaDar exposes a latest-chapters feed rather than the legacy latest-manga
+        # action. Convert each chapter row into the manga shape expected by the
+        # existing latest-updates UI, while retaining its chapter label.
+        if self.SOURCE.lower() == "mangadar":
+            rows = self.get_latest_chapters(page=page, force=force)
+            mangas = []
+            for row in rows:
+                manga_url = row.get("manga_url") or row.get("mangaUrl")
+                if not manga_url:
+                    continue
+                normalized = dict(row)
+                normalized["url"] = manga_url
+                normalized["manga_url"] = manga_url
+                normalized["id"] = manga_url
+                normalized["latest_chapter"] = (
+                    row.get("chapter_title")
+                    or row.get("chapter_number")
+                    or row.get("chapter")
+                    or ""
+                )
+                mangas.append(_manga(normalized))
+            return mangas
+
         raw = _request("latest", {"source": self.SOURCE, "page": page}, use_cache=not force)
         return [_manga(x) for x in _items(raw)]
 
