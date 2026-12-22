@@ -112,6 +112,41 @@ API_IMAGE = "https://pixelflow-2-production.up.railway.app/api/public/image"
 _SOURCE_CACHE = []
 _SOURCE_CODES = {"mangalik": "m", "mesh": "e", "azora": "a", "lavascans": "l"}
 
+# Reuse one keep-alive connection pool for PixelFlow API calls instead of
+# creating and tearing down a TCP session for every chapter request.
+_PIXELFLOW_HTTP_SESSION = None
+_PIXELFLOW_SESSION_LOCK = asyncio.Lock()
+
+
+async def _get_pixelflow_http_session():
+    global _PIXELFLOW_HTTP_SESSION
+    if _PIXELFLOW_HTTP_SESSION is not None and not _PIXELFLOW_HTTP_SESSION.closed:
+        return _PIXELFLOW_HTTP_SESSION
+    async with _PIXELFLOW_SESSION_LOCK:
+        if _PIXELFLOW_HTTP_SESSION is None or _PIXELFLOW_HTTP_SESSION.closed:
+            connector = aiohttp.TCPConnector(
+                limit=32, limit_per_host=16, ttl_dns_cache=300,
+                keepalive_timeout=60, enable_cleanup_closed=True,
+            )
+            timeout = aiohttp.ClientTimeout(total=60, connect=8, sock_read=45)
+            _PIXELFLOW_HTTP_SESSION = aiohttp.ClientSession(
+                timeout=timeout,
+                connector=connector,
+                headers={
+                    "User-Agent": "Mozilla/5.0 MangaVirus",
+                    "Accept": "application/json",
+                },
+            )
+    return _PIXELFLOW_HTTP_SESSION
+
+
+async def close_pixelflow_http_session():
+    global _PIXELFLOW_HTTP_SESSION
+    session = _PIXELFLOW_HTTP_SESSION
+    _PIXELFLOW_HTTP_SESSION = None
+    if session is not None and not session.closed:
+        await session.close()
+
 # Successful GET responses are cached by action + complete URL.
 _API_RESPONSE_CACHE = {}
 _API_CACHE_LOCK = threading.RLock()
@@ -429,42 +464,47 @@ class MangaSource:
         if not chapter_url or not chapter_url.startswith(("http://", "https://")):
             raise ValueError("رابط الفصل غير موجود")
 
-        timeout = aiohttp.ClientTimeout(total=60, connect=15, sock_read=45)
-        payload = {"action": "convert", "source": self.SOURCE, "chapter_url": chapter_url}
+        payload = {
+            "action": "convert",
+            "source": self.SOURCE,
+            "chapter_url": chapter_url,
+            "response_format": "urls",
+        }
         last_error = None
+        session = await _get_pixelflow_http_session()
         for attempt in range(3):
             try:
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.post(
-                        API,
-                        json=payload,
-                        headers={"User-Agent": "Mozilla/5.0 MangaVirus", "Accept": "application/json"},
-                    ) as response:
-                        if response.status == 200:
-                            raw = await response.json(content_type=None)
+                async with session.post(API, json=payload) as response:
+                    if response.status == 200:
+                        raw = await response.json(content_type=None)
+                        # Fast path: the engine's compact response is already an
+                        # ordered list of strings. Keep the legacy shape as fallback.
+                        urls = raw.get("urls") if isinstance(raw, dict) else None
+                        if not isinstance(urls, list):
                             images = raw.get("images", []) if isinstance(raw, dict) else []
                             urls = [
                                 item.get("url") for item in images
                                 if isinstance(item, dict) and item.get("ok") and item.get("url")
                             ]
-                            if urls:
-                                return urls
-                            errors = [
-                                item.get("error") for item in images
-                                if isinstance(item, dict) and item.get("error")
-                            ]
-                            raise RuntimeError(
-                                "تعذر تحميل صور صالحة للفصل"
-                                + (": " + "; ".join(errors[:2]) if errors else "")
-                            )
-                        body = (await response.text())[:250]
-                        last_error = RuntimeError(f"PixelFlow API HTTP {response.status}: {body}")
-                        if response.status not in (408, 425, 429, 500, 502, 503, 504):
-                            raise last_error
+                        urls = [url for url in urls if isinstance(url, str) and url]
+                        if urls:
+                            return urls
+                        errors = [
+                            item.get("error") for item in raw.get("images", [])
+                            if isinstance(item, dict) and item.get("error")
+                        ] if isinstance(raw, dict) else []
+                        raise RuntimeError(
+                            "تعذر تحميل صور صالحة للفصل"
+                            + (": " + "; ".join(errors[:2]) if errors else "")
+                        )
+                    body = (await response.text())[:250]
+                    last_error = RuntimeError(f"PixelFlow API HTTP {response.status}: {body}")
+                    if response.status not in (408, 425, 429, 500, 502, 503, 504):
+                        raise last_error
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
                 last_error = exc
             if attempt < 2:
-                await asyncio.sleep(0.4 * (attempt + 1))
+                await asyncio.sleep(0.3 * (attempt + 1))
         raise RuntimeError(f"فشل الاتصال بمحرك PixelFlow: {last_error}") from last_error
 
     def get_cover_image(self, info):
@@ -4688,6 +4728,7 @@ if __name__ == "__main__":
                 except (NotImplementedError, RuntimeError):
                     pass
 
+            await _get_pixelflow_http_session()
             await app.start()
             started = True
 
@@ -4743,6 +4784,11 @@ if __name__ == "__main__":
                     task.cancel()
             if background_tasks:
                 await asyncio.gather(*background_tasks, return_exceptions=True)
+
+            try:
+                await close_pixelflow_http_session()
+            except Exception:
+                pass
 
             if started and app.is_connected:
                 try:
