@@ -107,10 +107,16 @@ import urllib.error
 import random
 from io import BytesIO
 
-API = "https://pixelflow-callback-harbor.lovable.app/api/public/manga"
-API_IMAGE = "https://pixelflow-callback-harbor.lovable.app/api/public/image"
+PIXELFLOW_API_BASE = os.getenv(
+    "PIXELFLOW_API_BASE", "https://pixelflow-2-production.up.railway.app"
+).rstrip("/")
+API = PIXELFLOW_API_BASE + "/api/public/manga"
+API_IMAGE = PIXELFLOW_API_BASE + "/api/public/image"
 _SOURCE_CACHE = []
-_SOURCE_CODES = {"mangalik": "m", "mesh": "e", "azora": "a", "lavascans": "l"}
+_SOURCE_CODES = {
+    "mangalik": "m", "olympusstaff": "e", "azora": "a",
+    "lavascans": "l", "atheertoon": "t", "mangadar": "d",
+}
 
 # Successful GET responses are cached by action + complete URL.
 _API_RESPONSE_CACHE = {}
@@ -434,24 +440,31 @@ class MangaSource:
             chapter_url = str(chapter)
         if not chapter_url or not chapter_url.startswith(("http://", "https://")):
             raise ValueError("رابط الفصل غير موجود")
-        # The engine extracts the complete chapter, resizes/compresses it,
-        # and returns ordered JPEG endpoint URLs. The bot only downloads them.
-        raw = _request("convert", payload={"source": self.SOURCE, "chapter_url": chapter_url})
+
+        raw = _request(
+            "pages",
+            {"source": self.SOURCE, "id": chapter_url, "processing": "lazy"},
+            use_cache=False,
+        )
         images = raw.get("images", []) if isinstance(raw, dict) else []
-        # The engine returns the processed image endpoint in "url".
         urls = [
-            x.get("url")
-            for x in images
-            if isinstance(x, dict) and x.get("ok") and x.get("url")
+            item.get("url") for item in images
+            if isinstance(item, dict) and item.get("ok") and item.get("url")
         ]
         if not urls:
-            errors = [x.get("error") for x in images if isinstance(x, dict) and x.get("error")]
-            raise RuntimeError("تعذر تحميل صور صالحة للفصل" + (": " + "; ".join(errors[:2]) if errors else ""))
+            errors = [
+                item.get("error") for item in images
+                if isinstance(item, dict) and item.get("error")
+            ]
+            raise RuntimeError(
+                "تعذر تحميل صور صالحة للفصل"
+                + (": " + "; ".join(errors[:2]) if errors else "")
+            )
         return urls
 
 
     async def get_chapter_images_async(self, chapter):
-        """Fetch processed chapter image URLs without blocking the bot event loop."""
+        """Fetch ordered lazy image URLs from PixelFlow-2 without blocking the bot."""
         if isinstance(chapter, dict):
             chapter_url = chapter.get("url") or chapter.get("chapter_url")
         else:
@@ -460,16 +473,21 @@ class MangaSource:
             raise ValueError("رابط الفصل غير موجود")
 
         timeout = aiohttp.ClientTimeout(total=60, connect=15, sock_read=45)
-        payload = {"action": "convert", "source": self.SOURCE, "chapter_url": chapter_url}
+        params = {
+            "action": "pages",
+            "source": self.SOURCE,
+            "id": chapter_url,
+            "processing": "lazy",
+        }
+        headers = {
+            "User-Agent": "Mozilla/5.0 MangaVirus",
+            "Accept": "application/json",
+        }
         last_error = None
         for attempt in range(3):
             try:
                 async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.post(
-                        API,
-                        json=payload,
-                        headers={"User-Agent": "Mozilla/5.0 MangaVirus", "Accept": "application/json"},
-                    ) as response:
+                    async with session.get(API, params=params, headers=headers) as response:
                         if response.status == 200:
                             raw = await response.json(content_type=None)
                             images = raw.get("images", []) if isinstance(raw, dict) else []
@@ -487,15 +505,19 @@ class MangaSource:
                                 "تعذر تحميل صور صالحة للفصل"
                                 + (": " + "; ".join(errors[:2]) if errors else "")
                             )
+
                         body = (await response.text())[:250]
-                        last_error = RuntimeError(f"PixelFlow API HTTP {response.status}: {body}")
+                        last_error = RuntimeError(
+                            f"PixelFlow-2 API HTTP {response.status}: {body}"
+                        )
                         if response.status not in (408, 425, 429, 500, 502, 503, 504):
                             raise last_error
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
                 last_error = exc
             if attempt < 2:
                 await asyncio.sleep(0.4 * (attempt + 1))
-        raise RuntimeError(f"فشل الاتصال بمحرك PixelFlow: {last_error}") from last_error
+
+        raise RuntimeError(f"فشل الاتصال بمحرك PixelFlow-2: {last_error}") from last_error
 
     def get_cover_image(self, info):
         return (info or {}).get("cover_url")
@@ -833,15 +855,21 @@ def get_all_latest():
     return rows
 
 
-# Backward-compatible class names; source discovery remains API-driven.
+# Backward-compatible wrappers using current PixelFlow-2 source IDs.
 class StarzManga(MangaSource):
     def __init__(self): super().__init__("mangalik")
 class MeshManga(MangaSource):
-    def __init__(self): super().__init__("mesh")
+    def __init__(self): super().__init__("olympusstaff")
+class OlympusStaff(MangaSource):
+    def __init__(self): super().__init__("olympusstaff")
+class AtheerToon(MangaSource):
+    def __init__(self): super().__init__("atheertoon")
+class MangaDar(MangaSource):
+    def __init__(self): super().__init__("mangadar")
 class AzoraFly(MangaSource):
     def __init__(self): super().__init__("azora")
 class LavaScans(MangaSource):
-    def __init__(self): super().__init__("lava")
+    def __init__(self): super().__init__("lavascans")
 # ===== END MERGED MANGA API MODULE =====
 PDF_MAX_CHAPTERS = 10
 
