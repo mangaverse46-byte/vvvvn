@@ -585,15 +585,11 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
         "Accept",
         "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
     )
-    connector = aiohttp.TCPConnector(
-        limit=64, limit_per_host=48, ttl_dns_cache=600,
-        keepalive_timeout=60, enable_cleanup_closed=True,
-    )
     download_sem = asyncio.Semaphore(max(1, int(concurrency)))
     downloaded = []
     failures = []
 
-        async def fetch(position, url, chapter_downloaded, chapter_number, session):
+    async def fetch(position, url, chapter_downloaded, chapter_number, session):
         per_request_headers = dict(request_headers)
         try:
             parsed_url = urllib.parse.urlsplit(url)
