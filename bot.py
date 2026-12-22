@@ -585,130 +585,131 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
         "Accept",
         "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
     )
-    connector = aiohttp.TCPConnector(
-        limit=64, limit_per_host=48, ttl_dns_cache=600,
-        keepalive_timeout=60, enable_cleanup_closed=True,
-    )
     download_sem = asyncio.Semaphore(max(1, int(concurrency)))
     downloaded = []
     failures = []
 
-    async with aiohttp.ClientSession(
-        timeout=timeout, connector=connector, headers=request_headers
-    ) as session:
-        async def fetch(position, url, chapter_downloaded, chapter_number):
-            per_request_headers = dict(request_headers)
-            try:
-                parsed_url = urllib.parse.urlsplit(url)
-                original_url = urllib.parse.parse_qs(parsed_url.query).get("url", [None])[0]
-                source_url = original_url or url
-                source = urllib.parse.urlsplit(source_url)
-                source_host = source.hostname
-                if source_host:
-                    if source_host.startswith("cdn."):
-                        source_host = source_host[4:]
-                    per_request_headers.setdefault(
-                        "Referer", f"{source.scheme or 'https'}://{source_host}/"
-                    )
-            except (TypeError, ValueError):
-                pass
+    async def fetch(position, url, chapter_downloaded, chapter_number, session):
+        per_request_headers = dict(request_headers)
+        try:
+            parsed_url = urllib.parse.urlsplit(url)
+            original_url = urllib.parse.parse_qs(parsed_url.query).get("url", [None])[0]
+            source_url = original_url or url
+            source = urllib.parse.urlsplit(source_url)
+            source_host = source.hostname
+            if source_host:
+                if source_host.startswith("cdn."):
+                    source_host = source_host[4:]
+                per_request_headers.setdefault(
+                    "Referer", f"{source.scheme or 'https'}://{source_host}/"
+                )
+        except (TypeError, ValueError):
+            pass
 
-            last_error = "unknown download error"
-            async with download_sem:
-                for attempt in range(4):
-                    try:
-                        async with session.get(url, headers=per_request_headers, allow_redirects=True) as response:
-                            if response.status == 200:
-                                data = await response.read()
-                                if data and len(data) > 100:
-                                    chapter_downloaded[position] = data
-                                    return
-                                last_error = f"HTTP 200 but empty/too-small response ({len(data)} bytes)"
-                            else:
-                                body = (await response.text(errors="replace"))[:180]
-                                last_error = f"HTTP {response.status}: {body}"
-                                if response.status not in (408, 425, 429, 500, 502, 503, 504):
-                                    break
-                                retry = response.headers.get("Retry-After", "2")
-                                try:
-                                    delay = min(20.0, max(0.5, float(retry)))
-                                except (TypeError, ValueError):
-                                    delay = min(8.0, 0.5 * (2 ** attempt))
-                                if attempt < 3:
-                                    await asyncio.sleep(delay)
-                                    continue
-                    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
-                        last_error = f"{type(exc).__name__}: {exc}"
-                    if attempt < 3:
-                        await asyncio.sleep(0.5 * (attempt + 1))
+        last_error = "unknown download error"
+        async with download_sem:
+            for attempt in range(4):
+                try:
+                    async with session.get(url, headers=per_request_headers, allow_redirects=True) as response:
+                        if response.status == 200:
+                            data = await response.read()
+                            if data and len(data) > 100:
+                                chapter_downloaded[position] = data
+                                return
+                            last_error = f"HTTP 200 but empty/too-small response ({len(data)} bytes)"
+                        else:
+                            body = (await response.text(errors="replace"))[:180]
+                            last_error = f"HTTP {response.status}: {body}"
+                            if response.status not in (408, 425, 429, 500, 502, 503, 504):
+                                break
+                            retry = response.headers.get("Retry-After", "2")
+                            try:
+                                delay = min(20.0, max(0.5, float(retry)))
+                            except (TypeError, ValueError):
+                                delay = min(8.0, 0.5 * (2 ** attempt))
+                            if attempt < 3:
+                                await asyncio.sleep(delay)
+                                continue
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                    last_error = f"{type(exc).__name__}: {exc}"
+                if attempt < 3:
+                    await asyncio.sleep(0.5 * (attempt + 1))
 
-            failures.append({
-                "chapter": chapter_number,
-                "page": position + 1,
-                "url": url,
-                "error": last_error,
-            })
-            print(
-                f"[PDF download] FAILED chapter={chapter_number} page={position + 1} "
-                f"url={url} error={last_error}",
-                flush=True,
-            )
+        failures.append({
+            "chapter": chapter_number,
+            "page": position + 1,
+            "url": url,
+            "error": last_error,
+        })
+        print(
+            f"[PDF download] FAILED chapter={chapter_number} page={position + 1} "
+            f"url={url} error={last_error}",
+            flush=True,
+        )
 
+    if streaming_groups:
+        chapter_iterator = urls.__aiter__()
+    else:
+        chapter_iterator = None
+
+    async def download_one_chapter(chapter_index, chapter_urls):
+        nonlocal expected_images
+        chapter_urls = [str(url) for url in chapter_urls if url]
+        if not chapter_urls:
+            raise RuntimeError(f"الفصل {chapter_index} لا يحتوي على روابط صور")
         if streaming_groups:
-            chapter_iterator = urls.__aiter__()
-        else:
-            chapter_iterator = None
+            expected_images += len(chapter_urls)
+        if progress_callback:
+            result = progress_callback(chapter_index, chapter_total, chapter_index - 1)
+            if asyncio.iscoroutine(result):
+                await result
 
-        async def download_one_chapter(chapter_index, chapter_urls):
-            nonlocal expected_images
-            chapter_urls = [str(url) for url in chapter_urls if url]
-            if not chapter_urls:
-                raise RuntimeError(f"الفصل {chapter_index} لا يحتوي على روابط صور")
-            if streaming_groups:
-                expected_images += len(chapter_urls)
-            if progress_callback:
-                result = progress_callback(chapter_index, chapter_total, chapter_index - 1)
-                if asyncio.iscoroutine(result):
-                    await result
+        chapter_downloaded = [None] * len(chapter_urls)
+        image_progress = {"done": 0}
+        image_progress_lock = asyncio.Lock()
 
-            chapter_downloaded = [None] * len(chapter_urls)
-            image_progress = {"done": 0}
-            image_progress_lock = asyncio.Lock()
+        async def fetch_with_progress(position, url, session):
+            await fetch(position, url, chapter_downloaded, chapter_index, session)
+            if image_progress_callback:
+                async with image_progress_lock:
+                    image_progress["done"] += 1
+                    result = image_progress_callback(
+                        image_progress["done"], len(chapter_urls)
+                    )
+                    if asyncio.iscoroutine(result):
+                        await result
 
-            async def fetch_with_progress(position, url):
-                await fetch(position, url, chapter_downloaded, chapter_index)
-                if image_progress_callback:
-                    async with image_progress_lock:
-                        image_progress["done"] += 1
-                        result = image_progress_callback(
-                            image_progress["done"], len(chapter_urls)
-                        )
-                        if asyncio.iscoroutine(result):
-                            await result
-
+        async with aiohttp.ClientSession(
+            timeout=timeout,
+            connector=aiohttp.TCPConnector(
+                limit=64, limit_per_host=48, ttl_dns_cache=600,
+                keepalive_timeout=60, enable_cleanup_closed=True,
+            ),
+            headers=request_headers,
+        ) as chapter_session:
             await asyncio.gather(*(
-                fetch_with_progress(position, url)
+                fetch_with_progress(position, url, chapter_session)
                 for position, url in enumerate(chapter_urls)
             ))
-            downloaded.extend(chapter_downloaded)
+        downloaded.extend(chapter_downloaded)
 
-            if progress_callback:
-                result = progress_callback(chapter_index, chapter_total, chapter_index)
-                if asyncio.iscoroutine(result):
-                    await result
+        if progress_callback:
+            result = progress_callback(chapter_index, chapter_total, chapter_index)
+            if asyncio.iscoroutine(result):
+                await result
 
-        if streaming_groups:
-            chapter_index = 0
-            async for chapter_urls in chapter_iterator:
-                chapter_index += 1
-                await download_one_chapter(chapter_index, chapter_urls)
-            if chapter_index != chapter_total:
-                raise RuntimeError(
-                    f"اكتمل تدفق {chapter_index} من أصل {chapter_total} فصول فقط"
-                )
-        else:
-            for chapter_index, chapter_urls in enumerate(chapter_groups, start=1):
-                await download_one_chapter(chapter_index, chapter_urls)
+    if streaming_groups:
+        chapter_index = 0
+        async for chapter_urls in chapter_iterator:
+            chapter_index += 1
+            await download_one_chapter(chapter_index, chapter_urls)
+        if chapter_index != chapter_total:
+            raise RuntimeError(
+                f"اكتمل تدفق {chapter_index} من أصل {chapter_total} فصول فقط"
+            )
+    else:
+        for chapter_index, chapter_urls in enumerate(chapter_groups, start=1):
+            await download_one_chapter(chapter_index, chapter_urls)
 
     downloaded_count = sum(blob is not None for blob in downloaded)
     if failures or downloaded_count != expected_images:
