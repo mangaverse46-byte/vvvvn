@@ -216,8 +216,8 @@ def get_sources(force=False):
     global _SOURCE_CACHE
     raw = _request("sources", use_cache=not force)
     items = raw.get("sources", []) if isinstance(raw, dict) else []
-    # MangaCore source metadata uses status/note and does not expose the old
-    # PixelFlow "enabled" boolean. Include listed sources unless explicitly disabled.
+    # MangaCore source metadata uses status/note and has no enabled boolean.
+    # Include listed sources unless explicitly disabled.
     _SOURCE_CACHE = [
         dict(x) for x in items
         if isinstance(x, dict) and x.get("id") and x.get("enabled") is not False
