@@ -97,7 +97,7 @@ import gc
 
 # ===== BEGIN MERGED MANGA API MODULE =====
 # -*- coding: utf-8 -*-
-"""Client for the MangaCore image engine API + local PDF assembly."""
+"""Client for the PixelFlow Manga Engine API + local PDF assembly."""
 import asyncio
 import json
 import re
@@ -107,20 +107,23 @@ import urllib.error
 import random
 from io import BytesIO
 
-MANGOCORE_API_BASE = os.getenv(
-    "MANGOCORE_API_BASE",
-    "https://mangacore-engine-production.up.railway.app",
+PIXELFLOW_API_BASE = os.getenv(
+    "PIXELFLOW_API_BASE", "https://pixelflow-callback-harbor.lovable.app"
 ).rstrip("/")
-API = MANGOCORE_API_BASE + "/api/v1/manga"
+API = PIXELFLOW_API_BASE + "/api/public/manga"
+API_IMAGE = PIXELFLOW_API_BASE + "/api/public/image"
 _SOURCE_CACHE = []
-_SOURCE_CODES = {"mangalik": "m", "fareeqx": "e", "azora": "a", "lavascans": "l"}
+_SOURCE_CODES = {
+    "mangalik": "m", "olympusstaff": "e", "azora": "a",
+    "lavascans": "l", "atheertoon": "t", "mangadar": "d",
+}
 
 # Successful GET responses are cached by action + complete URL.
 _API_RESPONSE_CACHE = {}
 _API_CACHE_LOCK = threading.RLock()
 _API_CACHE_TTL = {
-    "sources": 3600, "latest": 300, "search": 90,
-    "genres": 3600, "genre_manga": 300, "details": 1800,
+    "sources": 3600, "latest": 300, "latest-chapters": 300, "search": 90,
+    "genres": 3600, "genre-manga": 300, "details": 1800,
 }
 _API_CACHE_MAX_ITEMS = 1500
 
@@ -203,7 +206,7 @@ def _request(action, params=None, payload=None, use_cache=True):
                 detail = ""
             if exc.code not in (429, 500, 502, 503, 504) or attempt == 3:
                 raise RuntimeError(
-                    f"MangaCore API HTTP {exc.code} for action={action}: {detail or exc.reason}"
+                    f"PixelFlow API HTTP {exc.code} for action={action}: {detail or exc.reason}"
                 ) from exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_error = exc
@@ -216,19 +219,13 @@ def get_sources(force=False):
     global _SOURCE_CACHE
     raw = _request("sources", use_cache=not force)
     items = raw.get("sources", []) if isinstance(raw, dict) else []
-    # MangaCore source metadata uses status/note and has no enabled boolean.
-    # Include listed sources unless explicitly disabled.
-    _SOURCE_CACHE = [
-        dict(x) for x in items
-        if isinstance(x, dict) and x.get("id") and x.get("enabled") is not False
-    ]
+    _SOURCE_CACHE = [dict(x) for x in items if isinstance(x, dict) and x.get("enabled") is True and x.get("id")]
     return [dict(x) for x in _SOURCE_CACHE]
 
 def _canonical_source_id(source_id):
     source_id = str(source_id or "").strip().lower()
-    # Preserve compatibility with favourites/callbacks saved by older bot versions.
-    if source_id in {"mesh", "olympusstaff", "olympus_staff", "olympus-staff"}:
-        return "fareeqx"
+    if source_id in {"mesh", "fareeqx", "olympus_staff", "olympus-staff"}:
+        return "olympusstaff"
     return source_id
 
 def source_code(source_id):
@@ -335,22 +332,6 @@ def _chapter(item, index):
         title=title, number=number, num_str=number, display_text=number or title,
         is_numeric=bool(re.fullmatch(r"\d+(?:\.\d+)?", number)))
 
-def _image_urls(raw):
-    """Normalize MangaCore string image URLs and legacy object-shaped responses."""
-    images = raw.get("images", []) if isinstance(raw, dict) else []
-    urls = []
-    errors = []
-    for item in images if isinstance(images, list) else []:
-        if isinstance(item, str) and item.startswith(("http://", "https://")):
-            urls.append(item)
-        elif isinstance(item, dict):
-            candidate = item.get("url") or item.get("src")
-            if candidate and item.get("ok", True):
-                urls.append(str(candidate))
-            elif item.get("error"):
-                errors.append(str(item["error"]))
-    return urls, errors
-
 class MangaSource:
     def __init__(self, source_id):
         self.SOURCE = _canonical_source_id(source_id)
@@ -365,7 +346,39 @@ class MangaSource:
         raw = _request("search", {"source": self.SOURCE, "q": query, "page": page})
         return [_manga(x) for x in _items(raw)]
 
+    def get_latest_chapters(self, page=1, force=False):
+        """Fetch the chapter-feed endpoint used by sources such as MangaDar."""
+        raw = _request(
+            "latest-chapters",
+            {"source": self.SOURCE, "page": page},
+            use_cache=not force,
+        )
+        return [x for x in _items(raw, ("results", "chapters", "items")) if isinstance(x, dict)]
+
     def get_latest_updates(self, page=1, force=False):
+        # MangaDar exposes a latest-chapters feed rather than the legacy latest-manga
+        # action. Convert each chapter row into the manga shape expected by the
+        # existing latest-updates UI, while retaining its chapter label.
+        if self.SOURCE.lower() == "mangadar":
+            rows = self.get_latest_chapters(page=page, force=force)
+            mangas = []
+            for row in rows:
+                manga_url = row.get("manga_url") or row.get("mangaUrl")
+                if not manga_url:
+                    continue
+                normalized = dict(row)
+                normalized["url"] = manga_url
+                normalized["manga_url"] = manga_url
+                normalized["id"] = manga_url
+                normalized["latest_chapter"] = (
+                    row.get("chapter_title")
+                    or row.get("chapter_number")
+                    or row.get("chapter")
+                    or ""
+                )
+                mangas.append(_manga(normalized))
+            return mangas
+
         raw = _request("latest", {"source": self.SOURCE, "page": page}, use_cache=not force)
         return [_manga(x) for x in _items(raw)]
 
@@ -383,7 +396,7 @@ class MangaSource:
         return out
 
     def get_manga_by_genre(self, slug, page=1):
-        raw = _request("genre_manga", {"source": self.SOURCE, "url": slug, "page": page})
+        raw = _request("genre-manga", {"source": self.SOURCE, "genre_url": slug, "page": page})
         return [_manga(x) for x in _items(raw)]
 
     def get_details(self, manga_url):
@@ -433,24 +446,31 @@ class MangaSource:
             chapter_url = str(chapter)
         if not chapter_url or not chapter_url.startswith(("http://", "https://")):
             raise ValueError("رابط الفصل غير موجود")
-        # The engine extracts the complete chapter, resizes/compresses it,
-        # and returns ordered JPEG endpoint URLs. The bot only downloads them.
+
         raw = _request(
             "pages",
-            {"source": self.SOURCE, "url": chapter_url},
+            {"source": self.SOURCE, "id": chapter_url, "processing": "lazy"},
             use_cache=False,
         )
-        urls, errors = _image_urls(raw)
+        images = raw.get("images", []) if isinstance(raw, dict) else []
+        urls = [
+            item.get("url") for item in images
+            if isinstance(item, dict) and item.get("ok") and item.get("url")
+        ]
         if not urls:
+            errors = [
+                item.get("error") for item in images
+                if isinstance(item, dict) and item.get("error")
+            ]
             raise RuntimeError(
-                "لم يستخرج MangaCore صوراً صالحة"
+                "تعذر تحميل صور صالحة للفصل"
                 + (": " + "; ".join(errors[:2]) if errors else "")
             )
         return urls
 
 
     async def get_chapter_images_async(self, chapter):
-        """Fetch processed chapter image URLs using the shared keep-alive session."""
+        """Fetch ordered lazy image URLs through a shared PixelFlow keep-alive session."""
         if isinstance(chapter, dict):
             chapter_url = chapter.get("url") or chapter.get("chapter_url")
         else:
@@ -458,64 +478,75 @@ class MangaSource:
         if not chapter_url or not chapter_url.startswith(("http://", "https://")):
             raise ValueError("رابط الفصل غير موجود")
 
-        params = {"action": "pages", "source": self.SOURCE, "url": chapter_url}
+        params = {
+            "action": "pages",
+            "source": self.SOURCE,
+            "id": chapter_url,
+            "processing": "lazy",
+        }
         last_error = None
         started_at = time.monotonic()
-
         for attempt in range(3):
             try:
-                session = await _get_mangacore_http_session()
+                session = await _get_pixelflow_http_session()
                 async with session.get(API, params=params) as response:
                     if response.status == 200:
                         raw = await response.json(content_type=None)
-                        urls, errors = _image_urls(raw)
+                        images = raw.get("images", []) if isinstance(raw, dict) else []
+                        urls = [
+                            item.get("url") for item in images
+                            if isinstance(item, dict) and item.get("ok") and item.get("url")
+                        ]
                         if urls:
-                            elapsed = time.monotonic() - started_at
                             print(
-                                f"[MangaCore pages] source={self.SOURCE} "
-                                f"images={len(urls)} elapsed={elapsed:.2f}s attempt={attempt + 1}",
+                                f"[PixelFlow pages] source={self.SOURCE} "
+                                f"images={len(urls)} elapsed={time.monotonic() - started_at:.2f}s "
+                                f"attempt={attempt + 1}",
                                 flush=True,
                             )
                             return urls
+                        errors = [
+                            str(item.get("error")) for item in images
+                            if isinstance(item, dict) and item.get("error")
+                        ]
                         raise RuntimeError(
-                            "لم يستخرج MangaCore صوراً صالحة"
+                            "تعذر تحميل صور صالحة للفصل"
                             + (": " + "; ".join(errors[:2]) if errors else "")
                         )
 
                     body = (await response.text())[:300]
                     last_error = RuntimeError(
-                        f"MangaCore API HTTP {response.status}: {body}"
+                        f"PixelFlow API HTTP {response.status}: {body}"
                     )
                     if response.status not in (408, 425, 429, 500, 502, 503, 504):
                         raise last_error
-
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
                 last_error = exc
 
             if attempt < 2:
                 await asyncio.sleep(0.4 * (attempt + 1))
 
-        elapsed = time.monotonic() - started_at
         print(
-            f"[MangaCore pages] FAILED source={self.SOURCE} "
-            f"elapsed={elapsed:.2f}s error={last_error}",
+            f"[PixelFlow pages] FAILED source={self.SOURCE} "
+            f"elapsed={time.monotonic() - started_at:.2f}s error={last_error}",
             flush=True,
         )
-        raise RuntimeError(f"فشل الاتصال بمحرك MangaCore: {last_error}") from last_error
+        raise RuntimeError(f"فشل الاتصال بمحرك PixelFlow: {last_error}") from last_error
 
     def get_cover_image(self, info):
         return (info or {}).get("cover_url")
 
-# Reuse one keep-alive HTTP session for MangaCore pages requests.
-# This avoids a fresh TCP/TLS connection for every chapter extraction.
-_MANGOCORE_HTTP_SESSION = None
-_MANGOCORE_HTTP_SESSION_LOCK = asyncio.Lock()
 
-async def _get_mangacore_http_session():
-    global _MANGOCORE_HTTP_SESSION
-    async with _MANGOCORE_HTTP_SESSION_LOCK:
-        if _MANGOCORE_HTTP_SESSION is None or _MANGOCORE_HTTP_SESSION.closed:
-            timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
+
+# Reuse a keep-alive session for PixelFlow chapter extraction requests.
+_PIXELFLOW_HTTP_SESSION = None
+_PIXELFLOW_HTTP_SESSION_LOCK = asyncio.Lock()
+
+async def _get_pixelflow_http_session():
+    global _PIXELFLOW_HTTP_SESSION
+    async with _PIXELFLOW_HTTP_SESSION_LOCK:
+        if _PIXELFLOW_HTTP_SESSION is None or _PIXELFLOW_HTTP_SESSION.closed:
+            timeout = aiohttp.ClientTimeout(total=60, connect=15, sock_read=45)
             connector = aiohttp.TCPConnector(
                 limit=32,
                 limit_per_host=16,
@@ -523,7 +554,7 @@ async def _get_mangacore_http_session():
                 keepalive_timeout=45,
                 enable_cleanup_closed=True,
             )
-            _MANGOCORE_HTTP_SESSION = aiohttp.ClientSession(
+            _PIXELFLOW_HTTP_SESSION = aiohttp.ClientSession(
                 timeout=timeout,
                 connector=connector,
                 headers={
@@ -531,15 +562,14 @@ async def _get_mangacore_http_session():
                     "Accept": "application/json",
                 },
             )
-        return _MANGOCORE_HTTP_SESSION
+        return _PIXELFLOW_HTTP_SESSION
 
-async def close_mangacore_http_session():
-    global _MANGOCORE_HTTP_SESSION
-    session = _MANGOCORE_HTTP_SESSION
-    _MANGOCORE_HTTP_SESSION = None
+async def close_pixelflow_http_session():
+    global _PIXELFLOW_HTTP_SESSION
+    session = _PIXELFLOW_HTTP_SESSION
+    _PIXELFLOW_HTTP_SESSION = None
     if session is not None and not session.closed:
         await session.close()
-
 async def _get_cached_bdf_cover(client):
     """Cache only the configured BDF cover on disk to avoid downloading it repeatedly."""
     file_id = settings.get("bdf_image") if isinstance(settings, dict) else None
@@ -4810,7 +4840,7 @@ if __name__ == "__main__":
                 except Exception:
                     pass
             try:
-                await close_mangacore_http_session()
+                await close_pixelflow_http_session()
             except Exception:
                 pass
             try:
