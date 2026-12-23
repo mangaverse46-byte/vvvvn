@@ -450,7 +450,7 @@ class MangaSource:
 
 
     async def get_chapter_images_async(self, chapter):
-        """Fetch processed chapter image URLs without blocking the bot event loop."""
+        """Fetch processed chapter image URLs using the shared keep-alive session."""
         if isinstance(chapter, dict):
             chapter_url = chapter.get("url") or chapter.get("chapter_url")
         else:
@@ -458,40 +458,87 @@ class MangaSource:
         if not chapter_url or not chapter_url.startswith(("http://", "https://")):
             raise ValueError("رابط الفصل غير موجود")
 
-        timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
         params = {"action": "pages", "source": self.SOURCE, "url": chapter_url}
-        headers = {
-            "User-Agent": "Mozilla/5.0 MangaVirus",
-            "Accept": "application/json",
-        }
         last_error = None
+        started_at = time.monotonic()
+
         for attempt in range(3):
             try:
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.get(API, params=params, headers=headers) as response:
-                        if response.status == 200:
-                            raw = await response.json(content_type=None)
-                            urls, errors = _image_urls(raw)
-                            if urls:
-                                return urls
-                            raise RuntimeError(
-                                "لم يستخرج MangaCore صوراً صالحة"
-                                + (": " + "; ".join(errors[:2]) if errors else "")
+                session = await _get_mangacore_http_session()
+                async with session.get(API, params=params) as response:
+                    if response.status == 200:
+                        raw = await response.json(content_type=None)
+                        urls, errors = _image_urls(raw)
+                        if urls:
+                            elapsed = time.monotonic() - started_at
+                            print(
+                                f"[MangaCore pages] source={self.SOURCE} "
+                                f"images={len(urls)} elapsed={elapsed:.2f}s attempt={attempt + 1}",
+                                flush=True,
                             )
-                        body = (await response.text())[:300]
-                        last_error = RuntimeError(
-                            f"MangaCore API HTTP {response.status}: {body}"
+                            return urls
+                        raise RuntimeError(
+                            "لم يستخرج MangaCore صوراً صالحة"
+                            + (": " + "; ".join(errors[:2]) if errors else "")
                         )
-                        if response.status not in (408, 425, 429, 500, 502, 503, 504):
-                            raise last_error
+
+                    body = (await response.text())[:300]
+                    last_error = RuntimeError(
+                        f"MangaCore API HTTP {response.status}: {body}"
+                    )
+                    if response.status not in (408, 425, 429, 500, 502, 503, 504):
+                        raise last_error
+
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
                 last_error = exc
+
             if attempt < 2:
                 await asyncio.sleep(0.4 * (attempt + 1))
+
+        elapsed = time.monotonic() - started_at
+        print(
+            f"[MangaCore pages] FAILED source={self.SOURCE} "
+            f"elapsed={elapsed:.2f}s error={last_error}",
+            flush=True,
+        )
         raise RuntimeError(f"فشل الاتصال بمحرك MangaCore: {last_error}") from last_error
 
     def get_cover_image(self, info):
         return (info or {}).get("cover_url")
+
+# Reuse one keep-alive HTTP session for MangaCore pages requests.
+# This avoids a fresh TCP/TLS connection for every chapter extraction.
+_MANGOCORE_HTTP_SESSION = None
+_MANGOCORE_HTTP_SESSION_LOCK = asyncio.Lock()
+
+async def _get_mangacore_http_session():
+    global _MANGOCORE_HTTP_SESSION
+    async with _MANGOCORE_HTTP_SESSION_LOCK:
+        if _MANGOCORE_HTTP_SESSION is None or _MANGOCORE_HTTP_SESSION.closed:
+            timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
+            connector = aiohttp.TCPConnector(
+                limit=32,
+                limit_per_host=16,
+                ttl_dns_cache=300,
+                keepalive_timeout=45,
+                enable_cleanup_closed=True,
+            )
+            _MANGOCORE_HTTP_SESSION = aiohttp.ClientSession(
+                timeout=timeout,
+                connector=connector,
+                headers={
+                    "User-Agent": "Mozilla/5.0 MangaVirus",
+                    "Accept": "application/json",
+                },
+            )
+        return _MANGOCORE_HTTP_SESSION
+
+async def close_mangacore_http_session():
+    global _MANGOCORE_HTTP_SESSION
+    session = _MANGOCORE_HTTP_SESSION
+    _MANGOCORE_HTTP_SESSION = None
+    if session is not None and not session.closed:
+        await session.close()
 
 async def _get_cached_bdf_cover(client):
     """Cache only the configured BDF cover on disk to avoid downloading it repeatedly."""
@@ -4762,6 +4809,10 @@ if __name__ == "__main__":
                     await app.stop()
                 except Exception:
                     pass
+            try:
+                await close_mangacore_http_session()
+            except Exception:
+                pass
             try:
                 await close_mtproto_uploader()
             except Exception:
