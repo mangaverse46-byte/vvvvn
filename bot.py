@@ -3108,11 +3108,13 @@ async def _start_cmd_impl(client,message):
                     self.chat = original.chat
                     self.from_user = original.from_user
                     self.reply_text = original.reply_text
+            async def _pdf_callback_answer(*args, **kwargs):
+                return None
             fake_callback = SimpleNamespace(
                 data=f"chpdf_{code}_0",
                 from_user=message.from_user,
                 message=_PDFMessage(message),
-                answer=lambda *args, **kwargs: None,
+                answer=_pdf_callback_answer,
             )
             await unified_callback(client, fake_callback)
         except Exception as exc:
