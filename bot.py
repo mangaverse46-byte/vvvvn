@@ -10,7 +10,7 @@ from urllib.parse import quote, urljoin, unquote
 from aiogram3_runtime import LegacyFilters as filters, make_legacy_app, make_inline_keyboard, create_bot, as_input_file
 import signal
 from aiogram.types import InlineKeyboardButton as _TelegramInlineKeyboardButton
-from telethon import TelegramClient
+from telethon import TelegramClient, Button as TelethonButton
 InlineKeyboardMarkup = make_inline_keyboard
 
 BUTTON_CATALOG = {}
@@ -881,21 +881,8 @@ _mtproto_lock = asyncio.Lock()
 
 
 async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None, reply_markup=None):
-    """Send PDFs with Bot API markup; retain MTProto for legacy unmarked uploads."""
+    """Upload PDFs through MTProto and attach inline buttons without Bot API size limits."""
     global _mtproto_client
-    if reply_markup is not None:
-        size = document.getbuffer().nbytes if hasattr(document, "getbuffer") else None
-        if size is not None and size > 50 * 1024 * 1024:
-            raise RuntimeError("حجم الملف يتجاوز حد إرسال الملفات عبر Bot API (50 MB)، لذلك لا يمكن إرفاق أزرار التنقل بهذا الملف.")
-        if hasattr(document, "seek"):
-            document.seek(0)
-        return await app.bot.send_document(
-            chat_id=int(chat_id),
-            document=as_input_file(document, file_name),
-            caption=caption,
-            parse_mode="HTML",
-            reply_markup=reply_markup,
-        )
     if not API_ID or not API_HASH:
         raise RuntimeError(
             "إعدادات الرفع المباشر ناقصة: أضف API_ID و API_HASH إلى ملف .env"
@@ -948,6 +935,23 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
             lambda: asyncio.create_task(update_progress(current, total))
         )
 
+    telethon_buttons = None
+    if reply_markup is not None:
+        telethon_buttons = []
+        for row in getattr(reply_markup, "inline_keyboard", []):
+            converted_row = []
+            for button in row:
+                callback_data = getattr(button, "callback_data", None)
+                if callback_data is not None:
+                    converted_row.append(TelethonButton.inline(
+                        text=button.text,
+                        data=str(callback_data).encode("utf-8"),
+                    ))
+                elif getattr(button, "url", None):
+                    converted_row.append(TelethonButton.url(button.text, button.url))
+            if converted_row:
+                telethon_buttons.append(converted_row)
+
     return await _mtproto_client.send_file(
         entity=int(chat_id),
         file=document,
@@ -956,6 +960,7 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
         file_name=file_name,
         parse_mode="html",
         progress_callback=progress_callback,
+        buttons=telethon_buttons,
     )
 
 
