@@ -159,7 +159,12 @@ async def create_remote_read_session(user_id, source_id, chapters, title):
             chapter.get("display_text") or chapter.get("number")
             or chapter.get("title") or f"Chapter {index + 1}"
         ) if isinstance(chapter, dict) else f"Chapter {index + 1}"
-        return {"title": label[:80], "images": safe_urls}
+        return {
+            "title": label[:80],
+            "images": safe_urls,
+            "source_id": str(source_id),
+            "chapter": chapter if isinstance(chapter, dict) else {"url": str(chapter)},
+        }
 
     prepared = await asyncio.gather(*[
         prepare(i, chapter) for i, chapter in enumerate(selected)
@@ -3020,9 +3025,13 @@ async def _start_cmd_impl(client,message):
         await message.reply_text(translate_ui_text(uid,"⚠️ البوت في وضع الصيانة\n\nيرجى المحاولة لاحقاً")); return
     if is_banned(uid) and uid not in OWNER_IDS:
         await message.reply_text(translate_ui_text(uid,"🚫 أنت محظور")); return
-    is_new=add_user(uid); ref_owner=None; gift_code=None; show_data=None
+    is_new=add_user(uid); ref_owner=None; gift_code=None; show_data=None; pdf_request=None
     if len(message.text.split())>1:
         pl=message.text.split()[1]
+        if pl.startswith("pdf_"):
+            parts = pl[4:].rsplit("_", 1)
+            if len(parts) == 2 and re.fullmatch(r"[A-Za-z0-9_-]{20,64}", parts[0]) and parts[1].isdigit():
+                pdf_request = (parts[0], int(parts[1]))
         if pl.startswith("ref_"):
             try:
                 oid=int(pl[4:])
@@ -3056,6 +3065,60 @@ async def _start_cmd_impl(client,message):
         if show_data: pa['show_data']=show_data
         await send_subscription_prompt(client,uid,message.chat.id,pa); return
     await _try_reward_referral(client,uid)
+    if pdf_request:
+        token, chapter_index = pdf_request
+        api_key = os.getenv("READER_API_KEY", "").strip()
+        try:
+            if not api_key or chapter_index < 0:
+                raise RuntimeError("reader configuration/index invalid")
+            timeout = aiohttp.ClientTimeout(total=30, connect=10, sock_read=20)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    f"{READER_SERVICE_URL}/api/internal/pdf-chapter",
+                    json={"token": token, "user_id": int(uid), "index": chapter_index},
+                    headers={"X-Reader-Key": api_key, "Accept": "application/json"},
+                ) as response:
+                    result = await response.json(content_type=None)
+                    if response.status != 200:
+                        detail = result.get("error") if isinstance(result, dict) else None
+                        raise RuntimeError(detail or "الفصل غير متاح")
+            source_id = str(result["source_id"])
+            chapter = result["chapter"]
+            if not isinstance(chapter, dict):
+                raise RuntimeError("بيانات الفصل غير صالحة")
+            source_api = await asyncio.to_thread(get_source, source_id)
+            async def remote_pdf(ch, _api=source_api):
+                image_urls = await _api.get_chapter_images_async(ch)
+                return await download_images_parallel(image_urls, client=client)
+            chapter_entry = dict(chapter)
+            chapter_entry.setdefault("title", result.get("title") or "Chapter")
+            chapter_entry.setdefault("display_text", result.get("title") or "Chapter")
+            user_data[uid] = {
+                "chapters": [chapter_entry],
+                "title": str(result.get("manga_title") or "Manga"),
+                "source": source_id,
+                "create_pdf_func": remote_pdf,
+                "identifier": str(result.get("manga_title") or "Manga"),
+                "page": 0,
+                "base_caption": str(result.get("manga_title") or "Manga"),
+            }
+            code = source_code(source_id)
+            class _PDFMessage:
+                def __init__(self, original):
+                    self.chat = original.chat
+                    self.from_user = original.from_user
+                    self.reply_text = original.reply_text
+            fake_callback = SimpleNamespace(
+                data=f"chpdf_{code}_0",
+                from_user=message.from_user,
+                message=_PDFMessage(message),
+                answer=lambda *args, **kwargs: None,
+            )
+            await unified_callback(client, fake_callback)
+        except Exception as exc:
+            print(f"[Mini App PDF] failed user={uid}: {type(exc).__name__}: {exc}", flush=True)
+            await message.reply_text("❌ تعذر تجهيز PDF لهذا الفصل. افتح القارئ مجدداً وحاول مرة أخرى.")
+        return
     if gift_code: await _process_gift_claim(client, message.chat.id, uid, gift_code)
     if show_data:
         await _show_manga_by_deeplink(client, message.chat.id, uid, show_data['src'], show_data['ident'])
