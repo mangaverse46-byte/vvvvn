@@ -881,8 +881,21 @@ _mtproto_lock = asyncio.Lock()
 
 
 async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None, reply_markup=None):
-    """Upload a PDF directly through MTProto and show throttled upload progress."""
+    """Send PDFs with Bot API markup; retain MTProto for legacy unmarked uploads."""
     global _mtproto_client
+    if reply_markup is not None:
+        size = document.getbuffer().nbytes if hasattr(document, "getbuffer") else None
+        if size is not None and size > 50 * 1024 * 1024:
+            raise RuntimeError("حجم الملف يتجاوز حد إرسال الملفات عبر Bot API (50 MB)، لذلك لا يمكن إرفاق أزرار التنقل بهذا الملف.")
+        if hasattr(document, "seek"):
+            document.seek(0)
+        return await app.bot.send_document(
+            chat_id=int(chat_id),
+            document=as_input_file(document, file_name),
+            caption=caption,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
     if not API_ID or not API_HASH:
         raise RuntimeError(
             "إعدادات الرفع المباشر ناقصة: أضف API_ID و API_HASH إلى ملف .env"
@@ -943,7 +956,6 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
         file_name=file_name,
         parse_mode="html",
         progress_callback=progress_callback,
-        buttons=reply_markup,
     )
 
 
