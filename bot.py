@@ -4998,10 +4998,12 @@ if __name__ == "__main__":
                 api = await asyncio.to_thread(get_source, source_id)
                 return await api.get_chapter_images_async(chapter)
 
-            await start_reader_server(
-                os.getenv("BOT_TOKEN", ""),
-                _reader_image_loader,
-            )
+            web_app_url = os.getenv("WEB_APP_URL", "").strip()
+            if web_app_url.startswith("https://"):
+                await start_reader_server(BOT_TOKEN, _reader_image_loader)
+                print("✅ Mini App reader HTTP service started.", flush=True)
+            else:
+                print("⚠️ Mini App reader disabled: set WEB_APP_URL to a public HTTPS base URL.", flush=True)
 
             me = None
             for attempt in range(1, 4):
