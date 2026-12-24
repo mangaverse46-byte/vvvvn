@@ -66,7 +66,15 @@ def InlineKeyboardButton(text, *args, **kwargs):
         # Source colors are selected by the visible source name.
         # Navigation colors are selected by the visible button label.
         lower_label = label.casefold()
-        if action.startswith("sel_") or action.startswith("mrg_") or "merge" in action:
+        if action.startswith("pdfnav_prev_"):
+            group = "primary"
+        elif action.startswith("pdfnav_next_"):
+            group = "danger"
+        elif action.startswith("pdfmerge_next_"):
+            group = "success"
+        elif action.startswith("pdfmerge_range_"):
+            group = "primary"
+        elif action.startswith("sel_") or action.startswith("mrg_") or "merge" in action:
             group = "success"
         elif action.startswith(("src_", "latest_src_")):
             if "mangalik" in lower_label or "مانجا ليك" in lower_label:
@@ -946,9 +954,12 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
                     converted_row.append(TelethonButton.inline(
                         text=button.text,
                         data=str(callback_data).encode("utf-8"),
+                        style=getattr(button, "style", None),
                     ))
                 elif getattr(button, "url", None):
-                    converted_row.append(TelethonButton.url(button.text, button.url))
+                    converted_row.append(TelethonButton.url(
+                        button.text, button.url, style=getattr(button, "style", None)
+                    ))
             if converted_row:
                 telethon_buttons.append(converted_row)
 
@@ -3488,24 +3499,43 @@ async def unified_callback(client,callback):
         merge_context = info.get("pdf_merge_context") or {}
         if not source or not chapters or merge_context.get("source") != source:
             await callback.answer("انتهت صلاحية بيانات الدمج.", show_alert=True); return
-        user_data[uid]["awaiting_merge_range"] = {"src": source, "ident": info.get("identifier"), "chapters": chapters}
         if data.startswith("pdfmerge_next_"):
             selected_end = int(merge_context.get("last_index", -1))
             next_batch = chapters[selected_end + 1:selected_end + 11]
             if not next_batch:
                 await callback.answer("لا توجد فصول تالية للدمج.", show_alert=True); return
+
             def _pdf_ch_num(ch):
                 raw = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
                 match = re.search(r"(\d+(?:\.\d+)?)", raw)
                 return float(match.group(1)) if match else None
+
             nums = [_pdf_ch_num(ch) for ch in next_batch]
             nums = [n for n in nums if n is not None]
-            if not nums:
+            if len(nums) != len(next_batch):
                 await callback.answer("تعذر تحديد أرقام الفصول التالية.", show_alert=True); return
-            suggested_range = str(min(nums)) + "-" + str(max(nums))
-            await msg.reply_text("🔵 النطاق التالي المقترح: " + suggested_range + "\nأرسل النطاق لبدء الدمج.")
-        else:
-            await msg.reply_text("🔴 أرسل نطاق الفصول الجديد بهذا الشكل: البداية-النهاية\nمثال: 31-40")
+
+            start_num, end_num = min(nums), max(nums)
+            user_data[uid]["awaiting_merge_range"] = {
+                "src": source,
+                "ident": info.get("identifier"),
+                "chapters": chapters,
+                "selected_chapters": next_batch,
+            }
+            # Reuse the normal merge pipeline, but supply the exact next ten chapters
+            # so no manual range message or confirmation is required.
+            await callback.answer("⏳ بدأ دمج الفصول التالية مباشرة")
+            synthetic_message = msg.model_copy(update={
+                "from_user": callback.from_user,
+                "text": f"{start_num:g}-{end_num:g}",
+            })
+            await handle_all_text(client, synthetic_message)
+            return
+
+        user_data[uid]["awaiting_merge_range"] = {
+            "src": source, "ident": info.get("identifier"), "chapters": chapters
+        }
+        await msg.reply_text("🔴 أرسل نطاق الفصول الجديد بهذا الشكل: البداية-النهاية\nمثال: 31-40")
         await callback.answer("تم فتح إعدادات الدمج")
         return
 
@@ -4233,15 +4263,16 @@ async def handle_all_text(client,message):
         start_num, end_num = float(m.group(1)), float(m.group(2))
         if start_num > end_num: start_num, end_num = end_num, start_num
         info = user_data[uid]['awaiting_merge_range']; src, ident, chs = info['src'], info['ident'], info['chapters']
-        selected = []
-        for ch in chs:
-            num = None
-            try:
-                raw_num = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
-                m2 = re.search(r"(\d+(?:\.\d+)?)", raw_num)
-                if m2: num = float(m2.group(1))
-            except: pass
-            if num is not None and start_num <= num <= end_num: selected.append(ch)
+        selected = list(info.get("selected_chapters") or [])
+        if not selected:
+            for ch in chs:
+                num = None
+                try:
+                    raw_num = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
+                    m2 = re.search(r"(\d+(?:\.\d+)?)", raw_num)
+                    if m2: num = float(m2.group(1))
+                except: pass
+                if num is not None and start_num <= num <= end_num: selected.append(ch)
         if not selected: await message.reply_text(translate_ui_text(uid,"📚 لم يتم العثور على فصول ضمن هذا النطاق.\nتحقق من أرقام الفصول وأرسل نطاقاً آخر.")); return
         count = len(selected); mmax = PDF_MAX_CHAPTERS
         if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
