@@ -101,6 +101,8 @@ def InlineKeyboardButton(text, *args, **kwargs):
     return _TelegramInlineKeyboardButton(text=label, **kwargs)
 
 from aiogram.enums import ChatMemberStatus
+from aiogram.types import WebAppInfo
+from chapter_reader import create_read_session, start_reader_server, stop_reader_server
 
 import gc
 
@@ -3555,6 +3557,58 @@ async def unified_callback(client,callback):
         return
 
     if data.startswith("ch_"):
+        p = data.split("_")
+        if len(p) != 3:
+            await callback.answer("⚠️", show_alert=True); return
+        src = source_from_code(p[1])
+        try:
+            idx = int(p[2])
+        except ValueError:
+            await callback.answer("⚠️", show_alert=True); return
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        if not src or idx < 0 or idx >= len(chapters):
+            await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
+        en = get_user_language(uid) == "en"
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("📄 Download PDF" if en else "📄 تحميل PDF", callback_data=f"chpdf_{p[1]}_{idx}")],
+            [InlineKeyboardButton("📖 Read online" if en else "📖 قراءة مباشرة", callback_data=f"chread_{p[1]}_{idx}")],
+        ])
+        await msg.reply_text("Choose how to open this chapter:" if en else "اختَر طريقة فتح الفصل:", reply_markup=kb)
+        await callback.answer()
+        return
+
+    if data.startswith("chread_"):
+        p = data.split("_")
+        if len(p) != 3:
+            await callback.answer("⚠️", show_alert=True); return
+        src = source_from_code(p[1])
+        try:
+            idx = int(p[2])
+        except ValueError:
+            await callback.answer("⚠️", show_alert=True); return
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        base_url = os.getenv("WEB_APP_URL", "").strip().rstrip("/")
+        if not base_url.startswith("https://"):
+            await callback.answer("رابط HTTPS للقارئ غير مضبوط.", show_alert=True); return
+        if not src or idx < 0 or idx >= len(chapters):
+            await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
+        try:
+            token = create_read_session(uid, src, [chapters[idx]], info.get("title", "مانجا"))
+            url = f"{base_url}/reader/{token}"
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "📖 فتح القارئ" if get_user_language(uid) != "en" else "📖 Open reader",
+                web_app=WebAppInfo(url=url)
+            )]])
+            await msg.reply_text("📖 اضغط لفتح الفصل داخل تيليجرام." if get_user_language(uid) != "en" else "📖 Tap to read this chapter inside Telegram.", reply_markup=kb)
+            await callback.answer("تم تجهيز القارئ")
+        except Exception as exc:
+            print(f"[Mini App] session creation failed: {type(exc).__name__}: {exc}", flush=True)
+            await callback.answer("تعذر فتح القارئ حالياً.", show_alert=True)
+        return
+
+    if data.startswith("chpdf_"):
         p=data.split("_")
         if len(p)<3: return
         src_short, idx_str = p[1], p[2]; idx=int(idx_str)
@@ -3648,6 +3702,54 @@ async def unified_callback(client,callback):
             return
         finally:
             if locked: unlock_download(uid)
+
+    if data == "mergepdf_confirm":
+        info = user_data.get(uid, {})
+        pending = info.pop("pending_merge_reader_choice", None)
+        if not pending:
+            await callback.answer("انتهت صلاحية الاختيار.", show_alert=True); return
+        info["awaiting_merge_range"] = {
+            "src": pending["src"], "ident": pending.get("ident"),
+            "chapters": pending["all_chapters"],
+            "selected_chapters": pending["selected_chapters"],
+        }
+        info["merge_method_confirmed"] = True
+        start_num, end_num = pending["start_num"], pending["end_num"]
+        synthetic_message = SimpleNamespace(
+            from_user=callback.from_user, text=f"{start_num:g}-{end_num:g}",
+            chat=msg.chat, reply_text=msg.reply_text,
+        )
+        await callback.answer("بدء تجهيز PDF")
+        await handle_all_text(client, synthetic_message)
+        return
+
+    if data == "mergeread_confirm":
+        info = user_data.get(uid, {})
+        pending = info.pop("pending_merge_reader_choice", None)
+        if not pending:
+            await callback.answer("انتهت صلاحية الاختيار.", show_alert=True); return
+        base_url = os.getenv("WEB_APP_URL", "").strip().rstrip("/")
+        if not base_url.startswith("https://"):
+            info["pending_merge_reader_choice"] = pending
+            await callback.answer("رابط HTTPS للقارئ غير مضبوط.", show_alert=True); return
+        try:
+            token = create_read_session(
+                uid, pending["src"], pending["selected_chapters"], info.get("title", "مانجا")
+            )
+            url = f"{base_url}/reader/{token}"
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "📖 فتح القارئ", web_app=WebAppInfo(url=url)
+            )]])
+            info.pop("awaiting_merge_range", None)
+            await msg.reply_text(
+                f"📖 تم تجهيز القراءة المباشرة لـ {len(pending['selected_chapters'])} فصل.\nلا يتم خصم أي رصيد.",
+                reply_markup=kb,
+            )
+            await callback.answer("القراءة جاهزة")
+        except Exception as exc:
+            print(f"[Mini App] merge session failed: {type(exc).__name__}: {exc}", flush=True)
+            await callback.answer("تعذر فتح القارئ حالياً.", show_alert=True)
+        return
 
     if data.startswith(("fav_add_","fav_remove_","toggle_notify_")):
         if not is_vip(uid): await callback.answer(translate_ui_text(uid,"VIP فقط 👑"),show_alert=True); return
@@ -4290,6 +4392,20 @@ async def handle_all_text(client,message):
                 if num is not None and start_num <= num <= end_num: selected.append(ch)
         if not selected: await message.reply_text(translate_ui_text(uid,"📚 لم يتم العثور على فصول ضمن هذا النطاق.\nتحقق من أرقام الفصول وأرسل نطاقاً آخر.")); return
         count = len(selected); mmax = PDF_MAX_CHAPTERS
+        if not info.pop("merge_method_confirmed", False):
+            info["pending_merge_reader_choice"] = {
+                "src": src, "ident": ident, "all_chapters": chs,
+                "selected_chapters": selected, "start_num": start_num, "end_num": end_num,
+            }
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("📄 ملف PDF مدمج", callback_data="mergepdf_confirm")],
+                [InlineKeyboardButton("📖 قراءة مباشرة", callback_data="mergeread_confirm")],
+            ])
+            await message.reply_text(
+                f"📚 تم تحديد {count} فصل ({start_num:g} → {end_num:g}).\nاختَر طريقة المتابعة:",
+                reply_markup=kb,
+            )
+            return
         if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
         if not is_vip(uid):
             remaining = get_merge_remaining(uid)
@@ -4878,6 +4994,15 @@ if __name__ == "__main__":
             await app.start()
             started = True
 
+            async def _reader_image_loader(source_id, chapter):
+                api = await asyncio.to_thread(get_source, source_id)
+                return await api.get_chapter_images_async(chapter)
+
+            await start_reader_server(
+                os.getenv("BOT_TOKEN", ""),
+                _reader_image_loader,
+            )
+
             me = None
             for attempt in range(1, 4):
                 try:
@@ -4930,6 +5055,11 @@ if __name__ == "__main__":
                     task.cancel()
             if background_tasks:
                 await asyncio.gather(*background_tasks, return_exceptions=True)
+
+            try:
+                await stop_reader_server()
+            except Exception:
+                pass
 
             try:
                 await close_pixelflow_http_session()
