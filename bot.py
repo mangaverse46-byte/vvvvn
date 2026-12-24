@@ -3665,10 +3665,9 @@ async def unified_callback(client,callback):
                 web_app=WebAppInfo(url=url)
             )]])
             await msg.reply_text("📖 اضغط لفتح الفصل داخل تيليجرام." if get_user_language(uid) != "en" else "📖 Tap to read this chapter inside Telegram.", reply_markup=kb)
-            await callback.answer("تم تجهيز القارئ")
         except Exception as exc:
             print(f"[Mini App] session creation failed: {type(exc).__name__}: {exc}", flush=True)
-            await callback.answer("تعذر فتح القارئ حالياً.", show_alert=True)
+            await msg.reply_text("❌ تعذر تجهيز القارئ حالياً. حاول مرة أخرى بعد قليل.")
         return
 
     if data.startswith("chpdf_"):
@@ -3804,10 +3803,9 @@ async def unified_callback(client,callback):
                 f"📖 تم تجهيز القراءة المباشرة لـ {len(pending['selected_chapters'])} فصل.\nلا يتم خصم أي رصيد.",
                 reply_markup=kb,
             )
-            await callback.answer("القراءة جاهزة")
         except Exception as exc:
             print(f"[Mini App] merge session failed: {type(exc).__name__}: {exc}", flush=True)
-            await callback.answer("تعذر فتح القارئ حالياً.", show_alert=True)
+            await msg.reply_text("❌ تعذر تجهيز القراءة المباشرة حالياً. حاول مرة أخرى بعد قليل.")
         return
 
     if data.startswith(("fav_add_","fav_remove_","toggle_notify_")):
