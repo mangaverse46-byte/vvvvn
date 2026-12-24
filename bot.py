@@ -102,7 +102,71 @@ def InlineKeyboardButton(text, *args, **kwargs):
 
 from aiogram.enums import ChatMemberStatus
 from aiogram.types import WebAppInfo
-from chapter_reader import create_read_session, start_reader_server, stop_reader_server
+# Remote Telegram Mini App reader (separate Railway service).
+READER_SERVICE_URL = os.getenv("READER_SERVICE_URL", "https://manga-telegram-reader-production.up.railway.app").strip().rstrip("/")
+
+async def create_remote_read_session(user_id, source_id, chapters, title):
+    api_key = os.getenv("READER_API_KEY", "").strip()
+    if not READER_SERVICE_URL.startswith("https://"):
+        raise RuntimeError("READER_SERVICE_URL must be HTTPS")
+    if not api_key:
+        raise RuntimeError("READER_API_KEY is not configured")
+
+    selected = list(chapters or [])
+    if not selected or len(selected) > 100:
+        raise RuntimeError("عدد الفصول يجب أن يكون بين 1 و100")
+
+    api = await asyncio.to_thread(get_source, source_id)
+    semaphore = asyncio.Semaphore(3)
+
+    async def prepare(index, chapter):
+        async with semaphore:
+            urls = await api.get_chapter_images_async(chapter)
+        safe_urls = [
+            str(url).strip() for url in (urls or [])
+            if isinstance(url, str) and str(url).strip().startswith("https://")
+        ]
+        if not safe_urls:
+            label = str(chapter.get("display_text") or chapter.get("title") or index + 1) if isinstance(chapter, dict) else str(index + 1)
+            raise RuntimeError(f"لم يتم العثور على صور للفصل {label}")
+        label = str(
+            chapter.get("display_text") or chapter.get("number")
+            or chapter.get("title") or f"Chapter {index + 1}"
+        ) if isinstance(chapter, dict) else f"Chapter {index + 1}"
+        return {"title": label[:80], "images": safe_urls}
+
+    prepared = await asyncio.gather(*[
+        prepare(i, chapter) for i, chapter in enumerate(selected)
+    ])
+    total_images = sum(len(ch["images"]) for ch in prepared)
+    if total_images > 3000:
+        raise RuntimeError(f"عدد الصور كبير جداً ({total_images})؛ الحد الأقصى 3000 صورة للجلسة")
+
+    payload = {
+        "user_id": int(user_id),
+        "title": str(title or "Manga")[:160],
+        "chapters": prepared,
+    }
+    timeout = aiohttp.ClientTimeout(total=180, connect=15, sock_read=45)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            f"{READER_SERVICE_URL}/api/internal/sessions",
+            json=payload,
+            headers={"X-Reader-Key": api_key, "Accept": "application/json"},
+        ) as response:
+            try:
+                data = await response.json(content_type=None)
+            except Exception:
+                data = {}
+            if response.status != 200:
+                detail = data.get("error") if isinstance(data, dict) else None
+                raise RuntimeError(f"Reader service HTTP {response.status}: {detail or 'تعذر إنشاء جلسة القراءة'}")
+    url = data.get("url") if isinstance(data, dict) else None
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise RuntimeError("خدمة القارئ لم تُرجع رابطاً صالحاً")
+    return url
+
+import gc
 
 import gc
 
@@ -3589,14 +3653,13 @@ async def unified_callback(client,callback):
             await callback.answer("⚠️", show_alert=True); return
         info = user_data.get(uid, {})
         chapters = info.get("chapters", [])
-        base_url = os.getenv("WEB_APP_URL", "").strip().rstrip("/")
-        if not base_url.startswith("https://"):
-            await callback.answer("رابط HTTPS للقارئ غير مضبوط.", show_alert=True); return
         if not src or idx < 0 or idx >= len(chapters):
             await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
+        await callback.answer("جارٍ تجهيز صور الفصل...")
         try:
-            token = create_read_session(uid, src, [chapters[idx]], info.get("title", "مانجا"))
-            url = f"{base_url}/reader/{token}"
+            url = await create_remote_read_session(
+                uid, src, [chapters[idx]], info.get("title", "مانجا")
+            )
             kb = InlineKeyboardMarkup([[InlineKeyboardButton(
                 "📖 فتح القارئ" if get_user_language(uid) != "en" else "📖 Open reader",
                 web_app=WebAppInfo(url=url)
@@ -3728,15 +3791,11 @@ async def unified_callback(client,callback):
         pending = info.pop("pending_merge_reader_choice", None)
         if not pending:
             await callback.answer("انتهت صلاحية الاختيار.", show_alert=True); return
-        base_url = os.getenv("WEB_APP_URL", "").strip().rstrip("/")
-        if not base_url.startswith("https://"):
-            info["pending_merge_reader_choice"] = pending
-            await callback.answer("رابط HTTPS للقارئ غير مضبوط.", show_alert=True); return
         try:
-            token = create_read_session(
+            await callback.answer("جارٍ استخراج صور الفصول وتجهيز القارئ...")
+            url = await create_remote_read_session(
                 uid, pending["src"], pending["selected_chapters"], info.get("title", "مانجا")
             )
-            url = f"{base_url}/reader/{token}"
             kb = InlineKeyboardMarkup([[InlineKeyboardButton(
                 "📖 فتح القارئ", web_app=WebAppInfo(url=url)
             )]])
@@ -4994,16 +5053,7 @@ if __name__ == "__main__":
             await app.start()
             started = True
 
-            async def _reader_image_loader(source_id, chapter):
-                api = await asyncio.to_thread(get_source, source_id)
-                return await api.get_chapter_images_async(chapter)
-
-            web_app_url = os.getenv("WEB_APP_URL", "").strip()
-            if web_app_url.startswith("https://"):
-                await start_reader_server(BOT_TOKEN, _reader_image_loader)
-                print("✅ Mini App reader HTTP service started.", flush=True)
-            else:
-                print("⚠️ Mini App reader disabled: set WEB_APP_URL to a public HTTPS base URL.", flush=True)
+            print("✅ Remote Manga reader service configured.", flush=True)
 
             me = None
             for attempt in range(1, 4):
@@ -5057,11 +5107,6 @@ if __name__ == "__main__":
                     task.cancel()
             if background_tasks:
                 await asyncio.gather(*background_tasks, return_exceptions=True)
-
-            try:
-                await stop_reader_server()
-            except Exception:
-                pass
 
             try:
                 await close_pixelflow_http_session()
