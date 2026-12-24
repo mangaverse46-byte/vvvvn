@@ -10,6 +10,32 @@ from types import SimpleNamespace
 from urllib.parse import quote, urljoin, unquote
 from aiogram3_runtime import LegacyFilters as filters, make_legacy_app, make_inline_keyboard, create_bot, as_input_file
 import signal
+
+# Load .env before reading any service configuration.
+def _load_env_file_early():
+    env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    try:
+        with open(env_file, "r", encoding="utf-8") as stream:
+            for raw in stream:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].lstrip()
+                if "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key, value = key.strip(), value.strip()
+                if not key or not key.replace("_", "").isalnum():
+                    continue
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                    value = value[1:-1]
+                os.environ.setdefault(key, value)
+    except FileNotFoundError:
+        pass
+
+_load_env_file_early()
+
 from aiogram.types import InlineKeyboardButton as _TelegramInlineKeyboardButton
 from telethon import TelegramClient, Button as TelethonButton
 InlineKeyboardMarkup = make_inline_keyboard
@@ -938,9 +964,6 @@ def ensure_installed(p):
         install_package(p)
 for pkg in ["aiogram","aiohttp","cloudscraper","python-dotenv","img2pdf"]:
     ensure_installed(pkg)
-
-from dotenv import load_dotenv
-load_dotenv()
 
 # Credentials are read from the local .env file; never commit real secrets.
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
