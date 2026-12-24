@@ -205,8 +205,13 @@ async def create_remote_read_session(user_id, source_id, chapters, title):
     if total_images > 3000:
         raise RuntimeError(f"عدد الصور كبير جداً ({total_images})؛ الحد الأقصى 3000 صورة للجلسة")
 
+    bot_username = str(BOT_USERNAME or "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", bot_username):
+        raise RuntimeError("تعذر تحديد اسم البوت الذي أنشأ جلسة القراءة")
+
     payload = {
         "user_id": int(user_id),
+        "bot_username": bot_username,
         "title": str(title or "Manga")[:160],
         "chapters": prepared,
     }
