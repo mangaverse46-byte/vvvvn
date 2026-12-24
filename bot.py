@@ -2647,7 +2647,12 @@ async def check_subscription_and_continue(client,cb,pending=None):
                 if pending.get('show_data'):
                     sd = pending['show_data']
                     await _show_manga_by_deeplink(client, cid, uid, sd['src'], sd['ident'])
-                fm.text=""; await start_cmd(client,fm)
+                pdf_pending = pending.get('pdf_request')
+                if pdf_pending:
+                    fm.text = f"/start pdf_{pdf_pending.get('token','')}_{int(pdf_pending.get('index',-1))}"
+                else:
+                    fm.text=""
+                await start_cmd(client,fm)
     else:
         await cb.answer(translate_ui_text(uid,"⚠️ اشترك في جميع القنوات أولاً"),show_alert=True)
         await send_subscription_prompt(client,uid,cid,pending)
@@ -3063,6 +3068,7 @@ async def _start_cmd_impl(client,message):
         if ref_owner: pa['referral_owner']=ref_owner
         if gift_code: pa['gift_code']=gift_code
         if show_data: pa['show_data']=show_data
+        if pdf_request: pa['pdf_request']={"token":pdf_request[0],"index":pdf_request[1]}
         await send_subscription_prompt(client,uid,message.chat.id,pa); return
     await _try_reward_referral(client,uid)
     if pdf_request:
