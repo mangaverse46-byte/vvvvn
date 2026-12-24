@@ -6,6 +6,7 @@ import sys, subprocess, importlib.util, json, os, re, io, math, time, sqlite3, s
 import asyncio, aiohttp
 import zipfile, threading, tempfile, shutil
 from datetime import datetime
+from types import SimpleNamespace
 from urllib.parse import quote, urljoin, unquote
 from aiogram3_runtime import LegacyFilters as filters, make_legacy_app, make_inline_keyboard, create_bot, as_input_file
 import signal
@@ -3525,11 +3526,25 @@ async def unified_callback(client,callback):
             # Reuse the normal merge pipeline, but supply the exact next ten chapters
             # so no manual range message or confirmation is required.
             await callback.answer("⏳ بدأ دمج الفصول التالية مباشرة")
-            synthetic_message = msg.model_copy(update={
-                "from_user": callback.from_user,
-                "text": f"{start_num:g}-{end_num:g}",
-            })
-            await handle_all_text(client, synthetic_message)
+            # The legacy app exposes aiogram-compatible messages; they do not
+            # implement Pydantic's model_copy(). Build only the fields used by
+            # handle_all_text and delegate replies to the original callback message.
+            synthetic_message = SimpleNamespace(
+                from_user=callback.from_user,
+                text=f"{start_num:g}-{end_num:g}",
+                chat=msg.chat,
+                reply_text=msg.reply_text,
+            )
+            try:
+                await handle_all_text(client, synthetic_message)
+            except Exception as exc:
+                user_data[uid].pop("awaiting_merge_range", None)
+                print(
+                    f"[Merge next 10] FAILED user={uid} source={source}: "
+                    f"{type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+                await msg.reply_text("❌ تعذر بدء دمج الفصول التالية. حاول مرة أخرى.")
             return
 
         user_data[uid]["awaiting_merge_range"] = {
