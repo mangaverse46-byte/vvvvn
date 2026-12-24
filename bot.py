@@ -880,7 +880,7 @@ _mtproto_client = None
 _mtproto_lock = asyncio.Lock()
 
 
-async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None):
+async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None, reply_markup=None):
     """Upload a PDF directly through MTProto and show throttled upload progress."""
     global _mtproto_client
     if not API_ID or not API_HASH:
@@ -943,7 +943,32 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
         file_name=file_name,
         parse_mode="html",
         progress_callback=progress_callback,
+        buttons=reply_markup,
     )
+
+
+def build_single_pdf_navigation(uid, source, index, total):
+    """Inline controls attached to a single-chapter PDF message."""
+    code = source_code(source)
+    rows = []
+    nav = []
+    if index > 0:
+        nav.append(InlineKeyboardButton("⬅️ السابق", callback_data="pdfnav_prev_" + code + "_" + str(index - 1)))
+    if index + 1 < total:
+        nav.append(InlineKeyboardButton("التالي ➡️", callback_data="pdfnav_next_" + code + "_" + str(index + 1)))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton("رجوع إلى قائمة الفصول 📚", callback_data="pdfnav_back_" + code)])
+    return InlineKeyboardMarkup(rows)
+
+
+def build_merged_pdf_navigation(source):
+    code = source_code(source)
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔴 اختيار نطاق فصول جديد", callback_data="pdfmerge_range_" + code)],
+        [InlineKeyboardButton("🔵 دمج 10 فصول تالية", callback_data="pdfmerge_next_" + code)],
+        [InlineKeyboardButton("⬅️ رجوع إلى قائمة الفصول", callback_data="pdfnav_back_" + code)],
+    ])
 
 
 async def close_mtproto_uploader():
@@ -3418,6 +3443,55 @@ async def unified_callback(client,callback):
         except: pass
         await send_cover_message(msg,cover,cap,m,referer=ref); return
 
+    if data.startswith("pdfnav_prev_") or data.startswith("pdfnav_next_"):
+        p = data.split("_")
+        if len(p) != 4:
+            await callback.answer("⚠️", show_alert=True); return
+        data = "ch_" + p[2] + "_" + p[3]
+
+    if data.startswith("pdfnav_back_"):
+        code = data.rsplit("_", 1)[-1]
+        source = source_from_code(code)
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        if not source or not chapters:
+            await callback.answer("انتهت صلاحية القائمة، افتح المانجا مجدداً.", show_alert=True); return
+        markup, page, total_pages = create_chapters_markup(chapters, info.get("page", 0), info.get("identifier"), source, uid)
+        caption = info.get("base_caption") or str(info.get("title") or "قائمة الفصول")
+        caption += "\n\n📄 " + str(page + 1) + "/" + str(total_pages)
+        await msg.reply_text(caption, reply_markup=markup)
+        await callback.answer("📚 قائمة الفصول")
+        return
+
+    if data.startswith("pdfmerge_range_") or data.startswith("pdfmerge_next_"):
+        code = data.rsplit("_", 1)[-1]
+        source = source_from_code(code)
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        merge_context = info.get("pdf_merge_context") or {}
+        if not source or not chapters or merge_context.get("source") != source:
+            await callback.answer("انتهت صلاحية بيانات الدمج.", show_alert=True); return
+        user_data[uid]["awaiting_merge_range"] = {"src": source, "ident": info.get("identifier"), "chapters": chapters}
+        if data.startswith("pdfmerge_next_"):
+            selected_end = int(merge_context.get("last_index", -1))
+            next_batch = chapters[selected_end + 1:selected_end + 11]
+            if not next_batch:
+                await callback.answer("لا توجد فصول تالية للدمج.", show_alert=True); return
+            def _pdf_ch_num(ch):
+                raw = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
+                match = re.search(r"(\d+(?:\.\d+)?)", raw)
+                return float(match.group(1)) if match else None
+            nums = [_pdf_ch_num(ch) for ch in next_batch]
+            nums = [n for n in nums if n is not None]
+            if not nums:
+                await callback.answer("تعذر تحديد أرقام الفصول التالية.", show_alert=True); return
+            suggested_range = str(min(nums)) + "-" + str(max(nums))
+            await msg.reply_text("🔵 النطاق التالي المقترح: " + suggested_range + "\nأرسل النطاق لبدء الدمج.")
+        else:
+            await msg.reply_text("🔴 أرسل نطاق الفصول الجديد بهذا الشكل: البداية-النهاية\nمثال: 31-40")
+        await callback.answer("تم فتح إعدادات الدمج")
+        return
+
     if data.startswith("ch_"):
         p=data.split("_")
         if len(p)<3: return
@@ -3496,7 +3570,8 @@ async def unified_callback(client,callback):
                     bot_username=html.escape(str(BOT_USERNAME or "bot")),
                 )
                 safe_title=re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title_for_caption)).strip()[:60] or "manga"
-                await send_pdf_direct(cid, document=buf, file_name=f"{disp} - {safe_title}.pdf", caption=caption_text, progress_message=lm)
+                pdf_markup = build_single_pdf_navigation(uid, src, idx, len(chs))
+                await send_pdf_direct(cid, document=buf, file_name=f"{disp} - {safe_title}.pdf", caption=caption_text, progress_message=lm, reply_markup=pdf_markup)
                 upload_elapsed = time.perf_counter() - upload_started
 
                 await lm.delete()
@@ -4309,8 +4384,16 @@ async def handle_all_text(client,message):
             )
             safe_title = re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title)).strip()[:50] or "manga"
             try:
+                selected_positions = [i for i, chapter in enumerate(chs) if chapter in selected]
+                user_data[uid]["pdf_merge_context"] = {
+                    "source": src,
+                    "start_num": start_num,
+                    "end_num": end_num,
+                    "last_index": max(selected_positions) if selected_positions else -1,
+                }
+                merge_markup = build_merged_pdf_navigation(src)
                 await send_pdf_direct(chat_id=message.chat.id, document=buf, file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
-                    caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm)
+                    caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm, reply_markup=merge_markup)
                 increment_download_count(uid)
             except Exception as upload_error:
                 refund_merge(uid, count)
