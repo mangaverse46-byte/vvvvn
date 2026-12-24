@@ -3712,8 +3712,8 @@ async def unified_callback(client,callback):
             "src": pending["src"], "ident": pending.get("ident"),
             "chapters": pending["all_chapters"],
             "selected_chapters": pending["selected_chapters"],
+            "merge_method_confirmed": True,
         }
-        info["merge_method_confirmed"] = True
         start_num, end_num = pending["start_num"], pending["end_num"]
         synthetic_message = SimpleNamespace(
             from_user=callback.from_user, text=f"{start_num:g}-{end_num:g}",
