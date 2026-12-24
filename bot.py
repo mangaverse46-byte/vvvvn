@@ -107,8 +107,8 @@ import urllib.error
 import random
 from io import BytesIO
 
-API = "https://pixelflow-2-production.up.railway.app/api/public/manga"
-API_IMAGE = "https://pixelflow-2-production.up.railway.app/api/public/image"
+API = "https://pixelflow-callback-harbor.lovable.app/api/public/manga"
+API_IMAGE = "https://pixelflow-callback-harbor.lovable.app/api/public/image"
 _SOURCE_CACHE = []
 _SOURCE_CODES = {"mangalik": "m", "mesh": "e", "azora": "a", "lavascans": "l"}
 
