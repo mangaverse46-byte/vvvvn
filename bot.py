@@ -132,29 +132,61 @@ from aiogram.types import WebAppInfo
 READER_SERVICE_URL = os.getenv("READER_SERVICE_URL", "https://manga-telegram-reader-production.up.railway.app").strip().rstrip("/")
 
 async def create_remote_read_session(user_id, source_id, chapters, title):
+    """Prepare one or more chapters and create an authenticated reader session."""
     api_key = os.getenv("READER_API_KEY", "").strip()
-    if not READER_SERVICE_URL.startswith("https://"):
+    service_url = READER_SERVICE_URL.rstrip("/")
+    if not service_url.startswith("https://"):
         raise RuntimeError("READER_SERVICE_URL must be HTTPS")
     if not api_key:
         raise RuntimeError("READER_API_KEY is not configured")
+
+    source_id = str(source_id or "").strip()
+    if not source_id:
+        raise RuntimeError("reader source_id is empty")
 
     selected = list(chapters or [])
     if not selected or len(selected) > 100:
         raise RuntimeError("عدد الفصول يجب أن يكون بين 1 و100")
 
-    api = await asyncio.to_thread(get_source, source_id)
+    # Validate the source before starting image extraction. This makes source
+    # registration errors explicit instead of failing later with an unclear error.
+    try:
+        api = await asyncio.to_thread(get_source, source_id)
+    except Exception as exc:
+        raise RuntimeError(f"reader source initialization failed ({source_id}): {type(exc).__name__}: {exc}") from exc
+
     semaphore = asyncio.Semaphore(3)
 
     async def prepare(index, chapter):
+        if isinstance(chapter, dict):
+            # Normalize provider metadata to JSON-safe primitive values. Some
+            # adapters attach custom objects that aiohttp cannot serialize.
+            try:
+                chapter_meta = json.loads(json.dumps(chapter, ensure_ascii=False, default=str))
+            except Exception as exc:
+                raise RuntimeError(f"chapter {index + 1} metadata is not serializable: {exc}") from exc
+        else:
+            chapter_meta = {"url": str(chapter)}
+
         async with semaphore:
-            urls = await api.get_chapter_images_async(chapter)
-        safe_urls = [
-            str(url).strip() for url in (urls or [])
-            if isinstance(url, str) and str(url).strip().startswith("https://")
-        ]
+            try:
+                urls = await api.get_chapter_images_async(chapter)
+            except Exception as exc:
+                label = str(chapter.get("display_text") or chapter.get("title") or index + 1) if isinstance(chapter, dict) else str(index + 1)
+                raise RuntimeError(f"image extraction failed for chapter {label}: {type(exc).__name__}: {exc}") from exc
+
+        safe_urls = []
+        for url in (urls or []):
+            if not isinstance(url, str):
+                continue
+            value = url.strip()
+            if value.startswith("https://") and value not in safe_urls:
+                safe_urls.append(value)
+
         if not safe_urls:
             label = str(chapter.get("display_text") or chapter.get("title") or index + 1) if isinstance(chapter, dict) else str(index + 1)
-            raise RuntimeError(f"لم يتم العثور على صور للفصل {label}")
+            raise RuntimeError(f"لم يتم العثور على روابط HTTPS لصور الفصل {label}")
+
         label = str(
             chapter.get("display_text") or chapter.get("number")
             or chapter.get("title") or f"Chapter {index + 1}"
@@ -162,8 +194,8 @@ async def create_remote_read_session(user_id, source_id, chapters, title):
         return {
             "title": label[:80],
             "images": safe_urls,
-            "source_id": str(source_id),
-            "chapter": chapter if isinstance(chapter, dict) else {"url": str(chapter)},
+            "source_id": source_id,
+            "chapter": chapter_meta,
         }
 
     prepared = await asyncio.gather(*[
@@ -179,22 +211,40 @@ async def create_remote_read_session(user_id, source_id, chapters, title):
         "chapters": prepared,
     }
     timeout = aiohttp.ClientTimeout(total=180, connect=15, sock_read=45)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(
-            f"{READER_SERVICE_URL}/api/internal/sessions",
-            json=payload,
-            headers={"X-Reader-Key": api_key, "Accept": "application/json"},
-        ) as response:
-            try:
-                data = await response.json(content_type=None)
-            except Exception:
-                data = {}
-            if response.status != 200:
-                detail = data.get("error") if isinstance(data, dict) else None
-                raise RuntimeError(f"Reader service HTTP {response.status}: {detail or 'تعذر إنشاء جلسة القراءة'}")
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                f"{service_url}/api/internal/sessions",
+                json=payload,
+                headers={"X-Reader-Key": api_key, "Accept": "application/json"},
+            ) as response:
+                raw_body = await response.text()
+                try:
+                    data = json.loads(raw_body) if raw_body else {}
+                except (TypeError, json.JSONDecodeError):
+                    data = {}
+                if response.status != 200:
+                    detail = data.get("error") if isinstance(data, dict) else None
+                    # Keep response details in VPS logs; never log the API key or
+                    # the full payload (which contains private image/session data).
+                    print(
+                        f"[Mini App] reader API rejected session: HTTP {response.status}; "
+                        f"body={raw_body[:1200]!r}; source={source_id}; "
+                        f"chapters={len(prepared)}; images={total_images}",
+                        flush=True,
+                    )
+                    raise RuntimeError(
+                        f"Reader service HTTP {response.status}: "
+                        f"{detail or 'تعذر إنشاء جلسة القراءة'}"
+                    )
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("انتهت مهلة الاتصال بخدمة القارئ") from exc
+    except aiohttp.ClientError as exc:
+        raise RuntimeError(f"تعذر الاتصال بخدمة القارئ: {type(exc).__name__}: {exc}") from exc
+
     url = data.get("url") if isinstance(data, dict) else None
     if not isinstance(url, str) or not url.startswith("https://"):
-        raise RuntimeError("خدمة القارئ لم تُرجع رابطاً صالحاً")
+        raise RuntimeError(f"خدمة القارئ لم تُرجع رابطاً صالحاً (response keys: {list(data) if isinstance(data, dict) else 'non-json'})")
     return url
 
 import gc
@@ -3760,7 +3810,7 @@ async def unified_callback(client,callback):
             )]])
             await msg.reply_text("📖 اضغط لفتح الفصل داخل تيليجرام." if get_user_language(uid) != "en" else "📖 Tap to read this chapter inside Telegram.", reply_markup=kb)
         except Exception as exc:
-            print(f"[Mini App] session creation failed: {type(exc).__name__}: {exc}", flush=True)
+            print(f"[Mini App] session creation failed user={uid} source={src} index={idx}: {type(exc).__name__}: {exc}", flush=True)
             await msg.reply_text("❌ تعذر تجهيز القارئ حالياً. حاول مرة أخرى بعد قليل.")
         return
 
@@ -3898,7 +3948,7 @@ async def unified_callback(client,callback):
                 reply_markup=kb,
             )
         except Exception as exc:
-            print(f"[Mini App] merge session failed: {type(exc).__name__}: {exc}", flush=True)
+            print(f"[Mini App] merge session failed user={uid}: {type(exc).__name__}: {exc}", flush=True)
             await msg.reply_text("❌ تعذر تجهيز القراءة المباشرة حالياً. حاول مرة أخرى بعد قليل.")
         return
 
