@@ -2953,6 +2953,7 @@ def _daily_timer_label(uid):
 
 
 async def _live_balance_timer(message,uid):
+    last_label=_daily_timer_label(uid)
     while True:
         await asyncio.sleep(1)
         try:
@@ -2961,9 +2962,19 @@ async def _live_balance_timer(message,uid):
                 en=get_user_language(uid)=="en"
                 await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]]))
                 return
-            await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
-        except Exception:
-            return
+            current_label=_daily_timer_label(uid)
+            if current_label==last_label:
+                continue
+            en=get_user_language(uid)=="en"
+            markup=InlineKeyboardMarkup([[InlineKeyboardButton(current_label,callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
+            await message.edit_reply_markup(reply_markup=markup)
+            last_label=current_label
+        except Exception as exc:
+            error=str(exc).lower()
+            if "message to edit not found" in error or "message can't be edited" in error or "message_id_invalid" in error:
+                return
+            print(f"[Balance timer] {type(exc).__name__}: {exc}",flush=True)
+            await asyncio.sleep(2)
 
 
 async def _live_daily_timer(message,uid):
