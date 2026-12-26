@@ -3295,6 +3295,7 @@ async def unified_callback(client,callback):
     if data=="acc_daily_timer": await callback.answer("⏰"); await _show_daily_timer(client,msg,uid); return
     if data=="share_referral": await callback.answer("🔗"); await _show_share_link(client,msg,uid); return
 
+    if data=="fav_list":
         m,s,c=create_fav_list_markup(uid)
         try: await msg.delete()
         except: pass
