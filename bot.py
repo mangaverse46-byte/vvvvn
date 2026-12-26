@@ -6,11 +6,38 @@ import sys, subprocess, importlib.util, json, os, re, io, math, time, sqlite3, s
 import asyncio, aiohttp
 import zipfile, threading, tempfile, shutil
 from datetime import datetime
+from types import SimpleNamespace
 from urllib.parse import quote, urljoin, unquote
 from aiogram3_runtime import LegacyFilters as filters, make_legacy_app, make_inline_keyboard, create_bot, as_input_file
 import signal
+
+# Load .env before reading any service configuration.
+def _load_env_file_early():
+    env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    try:
+        with open(env_file, "r", encoding="utf-8") as stream:
+            for raw in stream:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].lstrip()
+                if "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key, value = key.strip(), value.strip()
+                if not key or not key.replace("_", "").isalnum():
+                    continue
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                    value = value[1:-1]
+                os.environ.setdefault(key, value)
+    except FileNotFoundError:
+        pass
+
+_load_env_file_early()
+
 from aiogram.types import InlineKeyboardButton as _TelegramInlineKeyboardButton
-from telethon import TelegramClient
+from telethon import TelegramClient, Button as TelethonButton
 InlineKeyboardMarkup = make_inline_keyboard
 
 BUTTON_CATALOG = {}
@@ -66,7 +93,15 @@ def InlineKeyboardButton(text, *args, **kwargs):
         # Source colors are selected by the visible source name.
         # Navigation colors are selected by the visible button label.
         lower_label = label.casefold()
-        if action.startswith("sel_") or action.startswith("mrg_") or "merge" in action:
+        if action.startswith("pdfnav_prev_"):
+            group = "primary"
+        elif action.startswith("pdfnav_next_"):
+            group = "danger"
+        elif action.startswith("pdfmerge_next_"):
+            group = "success"
+        elif action.startswith("pdfmerge_range_"):
+            group = "primary"
+        elif action.startswith("sel_") or action.startswith("mrg_") or "merge" in action:
             group = "success"
         elif action.startswith(("src_", "latest_src_")):
             if "mangalik" in lower_label or "مانجا ليك" in lower_label:
@@ -92,6 +127,127 @@ def InlineKeyboardButton(text, *args, **kwargs):
     return _TelegramInlineKeyboardButton(text=label, **kwargs)
 
 from aiogram.enums import ChatMemberStatus
+from aiogram.types import WebAppInfo
+# Remote Telegram Mini App reader (separate Railway service).
+READER_SERVICE_URL = os.getenv("READER_SERVICE_URL", "https://manga-telegram-reader-production.up.railway.app").strip().rstrip("/")
+
+async def create_remote_read_session(user_id, source_id, chapters, title):
+    """Prepare one or more chapters and create an authenticated reader session."""
+    api_key = os.getenv("READER_API_KEY", "").strip()
+    service_url = READER_SERVICE_URL.rstrip("/")
+    if not service_url.startswith("https://"):
+        raise RuntimeError("READER_SERVICE_URL must be HTTPS")
+    if not api_key:
+        raise RuntimeError("READER_API_KEY is not configured")
+
+    source_id = str(source_id or "").strip()
+    if not source_id:
+        raise RuntimeError("reader source_id is empty")
+
+    selected = list(chapters or [])
+    if not selected or len(selected) > 100:
+        raise RuntimeError("عدد الفصول يجب أن يكون بين 1 و100")
+
+    # Validate the source before starting image extraction. This makes source
+    # registration errors explicit instead of failing later with an unclear error.
+    try:
+        api = await asyncio.to_thread(get_source, source_id)
+    except Exception as exc:
+        raise RuntimeError(f"reader source initialization failed ({source_id}): {type(exc).__name__}: {exc}") from exc
+
+    semaphore = asyncio.Semaphore(3)
+
+    async def prepare(index, chapter):
+        if isinstance(chapter, dict):
+            # Normalize provider metadata to JSON-safe primitive values. Some
+            # adapters attach custom objects that aiohttp cannot serialize.
+            try:
+                chapter_meta = json.loads(json.dumps(chapter, ensure_ascii=False, default=str))
+            except Exception as exc:
+                raise RuntimeError(f"chapter {index + 1} metadata is not serializable: {exc}") from exc
+        else:
+            chapter_meta = {"url": str(chapter)}
+
+        async with semaphore:
+            try:
+                urls = await api.get_chapter_images_async(chapter)
+            except Exception as exc:
+                label = str(chapter.get("display_text") or chapter.get("title") or index + 1) if isinstance(chapter, dict) else str(index + 1)
+                raise RuntimeError(f"image extraction failed for chapter {label}: {type(exc).__name__}: {exc}") from exc
+
+        safe_urls = []
+        for url in (urls or []):
+            if not isinstance(url, str):
+                continue
+            value = url.strip()
+            if value.startswith("https://") and value not in safe_urls:
+                safe_urls.append(value)
+
+        if not safe_urls:
+            label = str(chapter.get("display_text") or chapter.get("title") or index + 1) if isinstance(chapter, dict) else str(index + 1)
+            raise RuntimeError(f"لم يتم العثور على روابط HTTPS لصور الفصل {label}")
+
+        label = str(
+            chapter.get("display_text") or chapter.get("number")
+            or chapter.get("title") or f"Chapter {index + 1}"
+        ) if isinstance(chapter, dict) else f"Chapter {index + 1}"
+        return {
+            "title": label[:80],
+            "images": safe_urls,
+            "source_id": source_id,
+            "chapter": chapter_meta,
+        }
+
+    prepared = await asyncio.gather(*[
+        prepare(i, chapter) for i, chapter in enumerate(selected)
+    ])
+    total_images = sum(len(ch["images"]) for ch in prepared)
+    if total_images > 3000:
+        raise RuntimeError(f"عدد الصور كبير جداً ({total_images})؛ الحد الأقصى 3000 صورة للجلسة")
+
+    payload = {
+        "user_id": int(user_id),
+        "title": str(title or "Manga")[:160],
+        "chapters": prepared,
+    }
+    timeout = aiohttp.ClientTimeout(total=180, connect=15, sock_read=45)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                f"{service_url}/api/internal/sessions",
+                json=payload,
+                headers={"X-Reader-Key": api_key, "Accept": "application/json"},
+            ) as response:
+                raw_body = await response.text()
+                try:
+                    data = json.loads(raw_body) if raw_body else {}
+                except (TypeError, json.JSONDecodeError):
+                    data = {}
+                if response.status != 200:
+                    detail = data.get("error") if isinstance(data, dict) else None
+                    # Keep response details in VPS logs; never log the API key or
+                    # the full payload (which contains private image/session data).
+                    print(
+                        f"[Mini App] reader API rejected session: HTTP {response.status}; "
+                        f"body={raw_body[:1200]!r}; source={source_id}; "
+                        f"chapters={len(prepared)}; images={total_images}",
+                        flush=True,
+                    )
+                    raise RuntimeError(
+                        f"Reader service HTTP {response.status}: "
+                        f"{detail or 'تعذر إنشاء جلسة القراءة'}"
+                    )
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("انتهت مهلة الاتصال بخدمة القارئ") from exc
+    except aiohttp.ClientError as exc:
+        raise RuntimeError(f"تعذر الاتصال بخدمة القارئ: {type(exc).__name__}: {exc}") from exc
+
+    url = data.get("url") if isinstance(data, dict) else None
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise RuntimeError(f"خدمة القارئ لم تُرجع رابطاً صالحاً (response keys: {list(data) if isinstance(data, dict) else 'non-json'})")
+    return url
+
+import gc
 
 import gc
 
@@ -107,8 +263,8 @@ import urllib.error
 import random
 from io import BytesIO
 
-API = "https://pixelflow-2-production.up.railway.app/api/public/manga"
-API_IMAGE = "https://pixelflow-2-production.up.railway.app/api/public/image"
+API = "https://pixelflow-callback-harbor.lovable.app/api/public/manga"
+API_IMAGE = "https://pixelflow-callback-harbor.lovable.app/api/public/image"
 _SOURCE_CACHE = []
 _SOURCE_CODES = {"mangalik": "m", "mesh": "e", "azora": "a", "lavascans": "l"}
 
@@ -864,9 +1020,6 @@ def ensure_installed(p):
 for pkg in ["aiogram","aiohttp","cloudscraper","python-dotenv","img2pdf"]:
     ensure_installed(pkg)
 
-from dotenv import load_dotenv
-load_dotenv()
-
 # Credentials are read from the local .env file; never commit real secrets.
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 OWNER_ID = int(os.getenv("OWNER_ID", "0"))
@@ -880,8 +1033,8 @@ _mtproto_client = None
 _mtproto_lock = asyncio.Lock()
 
 
-async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None):
-    """Upload a PDF directly through MTProto and show throttled upload progress."""
+async def send_pdf_direct(chat_id, document, file_name, caption="", progress_message=None, reply_markup=None):
+    """Upload PDFs through MTProto and attach inline buttons without Bot API size limits."""
     global _mtproto_client
     if not API_ID or not API_HASH:
         raise RuntimeError(
@@ -935,6 +1088,26 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
             lambda: asyncio.create_task(update_progress(current, total))
         )
 
+    telethon_buttons = None
+    if reply_markup is not None:
+        telethon_buttons = []
+        for row in getattr(reply_markup, "inline_keyboard", []):
+            converted_row = []
+            for button in row:
+                callback_data = getattr(button, "callback_data", None)
+                if callback_data is not None:
+                    converted_row.append(TelethonButton.inline(
+                        text=button.text,
+                        data=str(callback_data).encode("utf-8"),
+                        style=getattr(button, "style", None),
+                    ))
+                elif getattr(button, "url", None):
+                    converted_row.append(TelethonButton.url(
+                        button.text, button.url, style=getattr(button, "style", None)
+                    ))
+            if converted_row:
+                telethon_buttons.append(converted_row)
+
     return await _mtproto_client.send_file(
         entity=int(chat_id),
         file=document,
@@ -943,7 +1116,32 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
         file_name=file_name,
         parse_mode="html",
         progress_callback=progress_callback,
+        buttons=telethon_buttons,
     )
+
+
+def build_single_pdf_navigation(uid, source, index, total):
+    """Inline controls attached to a single-chapter PDF message."""
+    code = source_code(source)
+    rows = []
+    nav = []
+    if index > 0:
+        nav.append(InlineKeyboardButton("⬅️ السابق", callback_data="pdfnav_prev_" + code + "_" + str(index - 1)))
+    if index + 1 < total:
+        nav.append(InlineKeyboardButton("التالي ➡️", callback_data="pdfnav_next_" + code + "_" + str(index + 1)))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton("رجوع إلى قائمة الفصول 📚", callback_data="pdfnav_back_" + code)])
+    return InlineKeyboardMarkup(rows)
+
+
+def build_merged_pdf_navigation(source):
+    code = source_code(source)
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔴 اختيار نطاق فصول جديد", callback_data="pdfmerge_range_" + code)],
+        [InlineKeyboardButton("🔵 دمج 10 فصول تالية", callback_data="pdfmerge_next_" + code)],
+        [InlineKeyboardButton("⬅️ رجوع إلى قائمة الفصول", callback_data="pdfnav_back_" + code)],
+    ])
 
 
 async def close_mtproto_uploader():
@@ -2499,7 +2697,8 @@ async def check_subscription_and_continue(client,cb,pending=None):
                 if pending.get('show_data'):
                     sd = pending['show_data']
                     await _show_manga_by_deeplink(client, cid, uid, sd['src'], sd['ident'])
-                fm.text=""; await start_cmd(client,fm)
+                fm.text=""
+                await start_cmd(client,fm)
     else:
         await cb.answer(translate_ui_text(uid,"⚠️ اشترك في جميع القنوات أولاً"),show_alert=True)
         await send_subscription_prompt(client,uid,cid,pending)
@@ -3418,7 +3617,139 @@ async def unified_callback(client,callback):
         except: pass
         await send_cover_message(msg,cover,cap,m,referer=ref); return
 
+    if data.startswith("pdfnav_prev_") or data.startswith("pdfnav_next_"):
+        p = data.split("_")
+        if len(p) != 4:
+            await callback.answer("⚠️", show_alert=True); return
+        data = "ch_" + p[2] + "_" + p[3]
+
+    if data.startswith("pdfnav_back_"):
+        code = data.rsplit("_", 1)[-1]
+        source = source_from_code(code)
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        if not source or not chapters:
+            await callback.answer("انتهت صلاحية القائمة، افتح المانجا مجدداً.", show_alert=True); return
+        markup, page, total_pages = create_chapters_markup(chapters, info.get("page", 0), info.get("identifier"), source, uid)
+        caption = info.get("base_caption") or str(info.get("title") or "قائمة الفصول")
+        caption += "\n\n📄 " + str(page + 1) + "/" + str(total_pages)
+        await msg.reply_text(caption, reply_markup=markup)
+        await callback.answer("📚 قائمة الفصول")
+        return
+
+    if data.startswith("pdfmerge_range_") or data.startswith("pdfmerge_next_"):
+        code = data.rsplit("_", 1)[-1]
+        source = source_from_code(code)
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        merge_context = info.get("pdf_merge_context") or {}
+        if not source or not chapters or merge_context.get("source") != source:
+            await callback.answer("انتهت صلاحية بيانات الدمج.", show_alert=True); return
+        if data.startswith("pdfmerge_next_"):
+            selected_end = int(merge_context.get("last_index", -1))
+            next_batch = chapters[selected_end + 1:selected_end + 11]
+            if not next_batch:
+                await callback.answer("لا توجد فصول تالية للدمج.", show_alert=True); return
+
+            def _pdf_ch_num(ch):
+                raw = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
+                match = re.search(r"(\d+(?:\.\d+)?)", raw)
+                return float(match.group(1)) if match else None
+
+            nums = [_pdf_ch_num(ch) for ch in next_batch]
+            nums = [n for n in nums if n is not None]
+            if len(nums) != len(next_batch):
+                await callback.answer("تعذر تحديد أرقام الفصول التالية.", show_alert=True); return
+
+            start_num, end_num = min(nums), max(nums)
+            user_data[uid]["awaiting_merge_range"] = {
+                "src": source,
+                "ident": info.get("identifier"),
+                "chapters": chapters,
+                "selected_chapters": next_batch,
+            }
+            # Reuse the normal merge pipeline, but supply the exact next ten chapters
+            # so no manual range message or confirmation is required.
+            await callback.answer("⏳ بدأ دمج الفصول التالية مباشرة")
+            # The legacy app exposes aiogram-compatible messages; they do not
+            # implement Pydantic's model_copy(). Build only the fields used by
+            # handle_all_text and delegate replies to the original callback message.
+            synthetic_message = SimpleNamespace(
+                from_user=callback.from_user,
+                text=f"{start_num:g}-{end_num:g}",
+                chat=msg.chat,
+                reply_text=msg.reply_text,
+            )
+            try:
+                await handle_all_text(client, synthetic_message)
+            except Exception as exc:
+                user_data[uid].pop("awaiting_merge_range", None)
+                print(
+                    f"[Merge next 10] FAILED user={uid} source={source}: "
+                    f"{type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+                await msg.reply_text("❌ تعذر بدء دمج الفصول التالية. حاول مرة أخرى.")
+            return
+
+        user_data[uid]["awaiting_merge_range"] = {
+            "src": source, "ident": info.get("identifier"), "chapters": chapters
+        }
+        await msg.reply_text("🔴 أرسل نطاق الفصول الجديد بهذا الشكل: البداية-النهاية\nمثال: 31-40")
+        await callback.answer("تم فتح إعدادات الدمج")
+        return
+
     if data.startswith("ch_"):
+        p = data.split("_")
+        if len(p) != 3:
+            await callback.answer("⚠️", show_alert=True); return
+        src = source_from_code(p[1])
+        try:
+            idx = int(p[2])
+        except ValueError:
+            await callback.answer("⚠️", show_alert=True); return
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        if not src or idx < 0 or idx >= len(chapters):
+            await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
+        en = get_user_language(uid) == "en"
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("📄 Download PDF" if en else "📄 تحميل PDF", callback_data=f"chpdf_{p[1]}_{idx}")],
+            [InlineKeyboardButton("📖 Read online" if en else "📖 قراءة مباشرة", callback_data=f"chread_{p[1]}_{idx}")],
+        ])
+        await msg.reply_text("Choose how to open this chapter:" if en else "اختَر طريقة فتح الفصل:", reply_markup=kb)
+        await callback.answer()
+        return
+
+    if data.startswith("chread_"):
+        p = data.split("_")
+        if len(p) != 3:
+            await callback.answer("⚠️", show_alert=True); return
+        src = source_from_code(p[1])
+        try:
+            idx = int(p[2])
+        except ValueError:
+            await callback.answer("⚠️", show_alert=True); return
+        info = user_data.get(uid, {})
+        chapters = info.get("chapters", [])
+        if not src or idx < 0 or idx >= len(chapters):
+            await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
+        await callback.answer("جارٍ تجهيز صور الفصل...")
+        try:
+            url = await create_remote_read_session(
+                uid, src, [chapters[idx]], info.get("title", "مانجا")
+            )
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "📖 فتح القارئ" if get_user_language(uid) != "en" else "📖 Open reader",
+                web_app=WebAppInfo(url=url)
+            )]])
+            await msg.reply_text("📖 اضغط لفتح الفصل داخل تيليجرام." if get_user_language(uid) != "en" else "📖 Tap to read this chapter inside Telegram.", reply_markup=kb)
+        except Exception as exc:
+            print(f"[Mini App] session creation failed user={uid} source={src} index={idx}: {type(exc).__name__}: {exc}", flush=True)
+            await msg.reply_text("❌ تعذر تجهيز القارئ حالياً. حاول مرة أخرى بعد قليل.")
+        return
+
+    if data.startswith("chpdf_"):
         p=data.split("_")
         if len(p)<3: return
         src_short, idx_str = p[1], p[2]; idx=int(idx_str)
@@ -3496,7 +3827,8 @@ async def unified_callback(client,callback):
                     bot_username=html.escape(str(BOT_USERNAME or "bot")),
                 )
                 safe_title=re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title_for_caption)).strip()[:60] or "manga"
-                await send_pdf_direct(cid, document=buf, file_name=f"{disp} - {safe_title}.pdf", caption=caption_text, progress_message=lm)
+                pdf_markup = build_single_pdf_navigation(uid, src, idx, len(chs))
+                await send_pdf_direct(cid, document=buf, file_name=f"{disp} - {safe_title}.pdf", caption=caption_text, progress_message=lm, reply_markup=pdf_markup)
                 upload_elapsed = time.perf_counter() - upload_started
 
                 await lm.delete()
@@ -3511,6 +3843,49 @@ async def unified_callback(client,callback):
             return
         finally:
             if locked: unlock_download(uid)
+
+    if data == "mergepdf_confirm":
+        info = user_data.get(uid, {})
+        pending = info.pop("pending_merge_reader_choice", None)
+        if not pending:
+            await callback.answer("انتهت صلاحية الاختيار.", show_alert=True); return
+        info["awaiting_merge_range"] = {
+            "src": pending["src"], "ident": pending.get("ident"),
+            "chapters": pending["all_chapters"],
+            "selected_chapters": pending["selected_chapters"],
+            "merge_method_confirmed": True,
+        }
+        start_num, end_num = pending["start_num"], pending["end_num"]
+        synthetic_message = SimpleNamespace(
+            from_user=callback.from_user, text=f"{start_num:g}-{end_num:g}",
+            chat=msg.chat, reply_text=msg.reply_text,
+        )
+        await callback.answer("بدء تجهيز PDF")
+        await handle_all_text(client, synthetic_message)
+        return
+
+    if data == "mergeread_confirm":
+        info = user_data.get(uid, {})
+        pending = info.pop("pending_merge_reader_choice", None)
+        if not pending:
+            await callback.answer("انتهت صلاحية الاختيار.", show_alert=True); return
+        try:
+            await callback.answer("جارٍ استخراج صور الفصول وتجهيز القارئ...")
+            url = await create_remote_read_session(
+                uid, pending["src"], pending["selected_chapters"], info.get("title", "مانجا")
+            )
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "📖 فتح القارئ", web_app=WebAppInfo(url=url)
+            )]])
+            info.pop("awaiting_merge_range", None)
+            await msg.reply_text(
+                f"📖 تم تجهيز القراءة المباشرة لـ {len(pending['selected_chapters'])} فصل.\nلا يتم خصم أي رصيد.",
+                reply_markup=kb,
+            )
+        except Exception as exc:
+            print(f"[Mini App] merge session failed user={uid}: {type(exc).__name__}: {exc}", flush=True)
+            await msg.reply_text("❌ تعذر تجهيز القراءة المباشرة حالياً. حاول مرة أخرى بعد قليل.")
+        return
 
     if data.startswith(("fav_add_","fav_remove_","toggle_notify_")):
         if not is_vip(uid): await callback.answer(translate_ui_text(uid,"VIP فقط 👑"),show_alert=True); return
@@ -4141,17 +4516,32 @@ async def handle_all_text(client,message):
         start_num, end_num = float(m.group(1)), float(m.group(2))
         if start_num > end_num: start_num, end_num = end_num, start_num
         info = user_data[uid]['awaiting_merge_range']; src, ident, chs = info['src'], info['ident'], info['chapters']
-        selected = []
-        for ch in chs:
-            num = None
-            try:
-                raw_num = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
-                m2 = re.search(r"(\d+(?:\.\d+)?)", raw_num)
-                if m2: num = float(m2.group(1))
-            except: pass
-            if num is not None and start_num <= num <= end_num: selected.append(ch)
+        selected = list(info.get("selected_chapters") or [])
+        if not selected:
+            for ch in chs:
+                num = None
+                try:
+                    raw_num = str(ch.get("number") or ch.get("num_str") or ch.get("display_text") or ch.get("title") or "")
+                    m2 = re.search(r"(\d+(?:\.\d+)?)", raw_num)
+                    if m2: num = float(m2.group(1))
+                except: pass
+                if num is not None and start_num <= num <= end_num: selected.append(ch)
         if not selected: await message.reply_text(translate_ui_text(uid,"📚 لم يتم العثور على فصول ضمن هذا النطاق.\nتحقق من أرقام الفصول وأرسل نطاقاً آخر.")); return
         count = len(selected); mmax = PDF_MAX_CHAPTERS
+        if not info.pop("merge_method_confirmed", False):
+            info["pending_merge_reader_choice"] = {
+                "src": src, "ident": ident, "all_chapters": chs,
+                "selected_chapters": selected, "start_num": start_num, "end_num": end_num,
+            }
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("📄 ملف PDF مدمج", callback_data="mergepdf_confirm")],
+                [InlineKeyboardButton("📖 قراءة مباشرة", callback_data="mergeread_confirm")],
+            ])
+            await message.reply_text(
+                f"📚 تم تحديد {count} فصل ({start_num:g} → {end_num:g}).\nاختَر طريقة المتابعة:",
+                reply_markup=kb,
+            )
+            return
         if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
         if not is_vip(uid):
             remaining = get_merge_remaining(uid)
@@ -4309,8 +4699,16 @@ async def handle_all_text(client,message):
             )
             safe_title = re.sub(r"_+", " ", re.sub(r'[\\/:*?"<>|]', '', title)).strip()[:50] or "manga"
             try:
+                selected_positions = [i for i, chapter in enumerate(chs) if chapter in selected]
+                user_data[uid]["pdf_merge_context"] = {
+                    "source": src,
+                    "start_num": start_num,
+                    "end_num": end_num,
+                    "last_index": max(selected_positions) if selected_positions else -1,
+                }
+                merge_markup = build_merged_pdf_navigation(src)
                 await send_pdf_direct(chat_id=message.chat.id, document=buf, file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
-                    caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm)
+                    caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm, reply_markup=merge_markup)
                 increment_download_count(uid)
             except Exception as upload_error:
                 refund_merge(uid, count)
@@ -4731,6 +5129,8 @@ if __name__ == "__main__":
             await _get_pixelflow_http_session()
             await app.start()
             started = True
+
+            print("✅ Remote Manga reader service configured.", flush=True)
 
             me = None
             for attempt in range(1, 4):
