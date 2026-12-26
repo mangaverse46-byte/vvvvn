@@ -1890,13 +1890,13 @@ def build_top_text(uid, kind):
     }
     rows, heading, unit = configs[kind]
     if not rows:
-        return heading + ("\\n\\nNo results yet." if en else "\\n\\nلا توجد نتائج حتى الآن.")
+        return heading + ("\n\nNo results yet." if en else "\n\nلا توجد نتائج حتى الآن.")
     lines = [heading, ""]
     medals = ("🥇", "🥈", "🥉")
     for index, row in enumerate(rows, 1):
         medal = medals[index - 1] if index <= 3 else f"{index}."
         lines.append(f"{medal} {row['uid']} — {row['score']:,} {unit}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 def build_admin_stats_text():
     """Build an expanded, database-backed admin dashboard."""
@@ -3364,16 +3364,16 @@ async def unified_callback(client,callback):
             await callback.answer(translate_ui_text(uid,"⚠️ اشترك أولاً"),show_alert=True); await send_subscription_prompt(client,uid,cid); return
     if data == "top_menu":
         await msg.edit_text(
-            "🏆 توب بوت\\n\\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
-            else "🏆 Top Bot\\n\\nChoose a leaderboard:",
+            "🏆 توب بوت\n\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
+            else "🏆 Top Bot\n\nChoose a leaderboard:",
             reply_markup=build_top_keyboard(uid),
         )
         await callback.answer()
         return
     if data == "top_menu_back":
         await msg.edit_text(
-            "🏆 توب بوت\\n\\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
-            else "🏆 Top Bot\\n\\nChoose a leaderboard:",
+            "🏆 توب بوت\n\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
+            else "🏆 Top Bot\n\nChoose a leaderboard:",
             reply_markup=build_top_keyboard(uid),
         )
         await callback.answer()
