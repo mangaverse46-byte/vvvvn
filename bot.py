@@ -2877,17 +2877,14 @@ async def _show_chapters_balance(client,msg,uid):
     used=int(rec.get("used",0)); total=base+bonus; rem=max(0,total-used)
     mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mused=int(rec.get("merge_used",0))
     mtotal=mbase+mbonus; mrem=max(0,mtotal-mused)
-    single_note=""; merge_note=""; forced_note=""
-    if rec.get("single_reset_at", 0) > time.time():
-        h,m,s=get_time_until_reset(uid, "single"); single_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
+    merge_note=""; forced_note=""
     if rec.get("merge_reset_at", 0) > time.time():
         h,m,s=get_time_until_reset(uid, "merge"); merge_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
     if rec.get("reset_expires", 0) > time.time():
         h,m,s=get_time_until_reset(uid, "forced"); forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
-    pct=int((rem/total)*10) if total>0 else 0; bar="█"*pct+"░"*(10-pct)
     mpct=int((mrem/mtotal)*10) if mtotal>0 else 0; mbar="█"*mpct+"░"*(10-mpct)
     await msg.reply_text(
-        translate_ui_text(uid, f"📊 رصيدي\n\n📖 فردي\n├ 🎯 {base}\n├ 🎁 {bonus}\n├ 📦 {total}\n├ ✅ {used}\n└ 🔋 {rem}\n[{bar}]{single_note}\n\n🧩 دمج\n├ 🎯 {mbase}\n├ 🎁 {mbonus}\n├ 📦 {mtotal}\n├ ✅ {mused}\n└ 🔋 {mrem}\n[{mbar}]{merge_note}{forced_note}"),
+        translate_ui_text(uid, f"📊 رصيدي\n\n📖 الفصول المفردة: مجانية بلا نقاط ♾️\n\n🧩 رصيد دمج الفصول\n├ 🎯 {mbase}\n├ 🎁 {mbonus}\n├ 📦 {mtotal}\n├ ✅ {mused}\n└ 🔋 {mrem}\n[{mbar}]{merge_note}{forced_note}"),
         reply_markup=kb)
 
 async def _show_share_link(client,msg,uid):
@@ -3841,14 +3838,9 @@ async def unified_callback(client,callback):
             target=chs[idx]; disp='?'
             disp=str(target.get("display_text") or target.get("number") or target.get("num_str") or target.get("title") or "?")[:30]
             disp=re.sub(r"_+", " ", disp).strip() or "?"
-            success,rem=try_deduct_chapter(uid,1)
-            if not success:
-                await callback.answer(translate_ui_text(uid,"❌ لا رصيد"),show_alert=True)
-                kb=InlineKeyboardMarkup([[InlineKeyboardButton("🔗 Share" if get_user_language(uid)=="en" else "🔗 مشاركة",callback_data="share_referral"), InlineKeyboardButton("👑 VIP",callback_data="vip_upgrade")],[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-                await msg.reply_text(translate_ui_text(uid, "❌ لا يوجد رصيد\n\nادعُ صديقاً 🔗"),reply_markup=kb); return
+            # Single-chapter downloads are free; only merged downloads use credits.
             await callback.answer("⏳")
             lt = f"⏳ جاري تحميل الفصل {disp}...\n🔎 جاري استخراج صور الفصل..."
-            if rem>=0: lt += f"\n📊 المتبقي: {rem}"
             lm=await msg.reply_text(translate_ui_text(uid,lt))
             image_progress_state = {"last_update": 0}
 
@@ -3880,7 +3872,6 @@ async def unified_callback(client,callback):
                 )
                 buf = None
             if not buf:
-                refund_chapter(uid)
                 await lm.edit_text(translate_ui_text(uid, "❌ فشل التحميل"))
                 return
             increment_download_count(uid)
