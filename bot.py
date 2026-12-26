@@ -2931,21 +2931,23 @@ def _daily_timer_text(uid):
 
     if rec.get("merge_reset_at",0)>time.time():
         h,m,s=get_time_until_reset(uid,"merge")
-        merge_timer=f"⏳ {h:02d}:{m:02d}:{s:02d}"
-        status="⏳ جارٍ انتظار التجديد" if not en else "⏳ Reset countdown"
+        merge_timer=f"⏳ الوقت المتبقي: {h:02d}:{m:02d}:{s:02d}" if not en else f"⏳ Time remaining: {h:02d}:{m:02d}:{s:02d}"
     else:
-        merge_timer="✅ جاهز الآن" if not en else "✅ Ready now"
-        status="🟢 الرصيد متاح للاستخدام" if not en else "🟢 Balance available"
+        merge_timer="🟢 جاهز الآن" if not en else "🟢 Ready now"
 
     interval=max(1,int(settings.get("daily_reward_interval",86400)//3600))
     unit="hours" if en else "ساعة"
     message=(
         f"⏰ تجديد الرصيد\\n\\n"
-        f"💎 رصيد الدمج: {mrem}\\n"
-        f"📌 الحالة: {status}\\n"
-        f"🕒 التجديد: {merge_timer}\\n"
-        f"🔄 الدورة: كل {interval} {unit}\\n\\n"
-        f"⟳ تحديث تلقائي كل 30 ثانية."
+        f"💎 رصيد الدمج\\n"
+        f"{mrem:,}\\n\\n"
+        f"{merge_timer}\\n"
+        f"🔄 يتجدد كل {interval} {unit}" if not en else
+        f"⏰ Balance renewal\\n\\n"
+        f"💎 Merge balance\\n"
+        f"{mrem:,}\\n\\n"
+        f"{merge_timer}\\n"
+        f"🔄 Resets every {interval} {unit}"
     )
     return translate_ui_text(uid,message)
 
