@@ -13,6 +13,26 @@ from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import BaseFilter
 from aiogram.exceptions import TelegramBadRequest
+def _normalize_outgoing_text(value: Any) -> Any:
+    """Prevent escaped newline markers from appearing literally in Telegram messages."""
+    if not isinstance(value, str):
+        return value
+    import re
+    value = value.replace("\\n", "\n")
+    return re.sub(r"(?<!\w)/n(?!\w)", "\n", value)
+
+
+def _normalize_text_args(args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    cleaned_args = list(args)
+    cleaned_kwargs = dict(kwargs)
+    if cleaned_args and isinstance(cleaned_args[0], str):
+        cleaned_args[0] = _normalize_outgoing_text(cleaned_args[0])
+    for key in ("text", "caption"):
+        if key in cleaned_kwargs:
+            cleaned_kwargs[key] = _normalize_outgoing_text(cleaned_kwargs[key])
+    return tuple(cleaned_args), cleaned_kwargs
+
+
 from aiogram.types import (
     InlineKeyboardButton as AioInlineKeyboardButton,
     InlineKeyboardMarkup as AioInlineKeyboardMarkup,
@@ -97,16 +117,20 @@ class MessageCompat:
 
     def __getattr__(self, name: str) -> Any:
         attribute = getattr(self._message, name)
-        if name == "edit_text" and callable(attribute):
-            async def safe_edit_text(*args: Any, **kwargs: Any) -> Any:
+        if name in ("edit_text", "edit_caption", "answer", "answer_photo") and callable(attribute):
+            async def safe_text_method(*args: Any, **kwargs: Any) -> Any:
+                args, kwargs = _normalize_text_args(args, kwargs)
                 return await _call_with_plain_text_fallback(attribute, *args, **kwargs)
-            return safe_edit_text
+            return safe_text_method
         return attribute
 
     async def reply_text(self, text: str, *args: Any, **kwargs: Any) -> Any:
+        text = _normalize_outgoing_text(text)
+        args, kwargs = _normalize_text_args(args, kwargs)
         return await _call_with_plain_text_fallback(self._message.answer, text, *args, **kwargs)
 
     async def reply_photo(self, photo: Any, *args: Any, **kwargs: Any) -> Any:
+        args, kwargs = _normalize_text_args(args, kwargs)
         return await _call_with_plain_text_fallback(
             self._message.answer_photo, as_input_file(photo), *args, **kwargs
         )
@@ -138,6 +162,7 @@ class CallbackCompat:
         return getattr(self._callback, name)
 
     async def answer(self, *args: Any, **kwargs: Any) -> Any:
+        args, kwargs = _normalize_text_args(args, kwargs)
         return await self._callback.answer(*args, **kwargs)
 
 
@@ -147,6 +172,8 @@ class BotClientCompat:
         self.bot = bot
 
     async def send_message(self, chat_id: Any, text: str, *args: Any, **kwargs: Any) -> Any:
+        text = _normalize_outgoing_text(text)
+        args, kwargs = _normalize_text_args(args, kwargs)
         if kwargs.pop("disable_web_page_preview", False):
             kwargs.setdefault("link_preview_options", LinkPreviewOptions(is_disabled=True))
         return await _call_with_plain_text_fallback(
@@ -154,11 +181,13 @@ class BotClientCompat:
         )
 
     async def send_photo(self, chat_id: Any, photo: Any, *args: Any, **kwargs: Any) -> Any:
+        args, kwargs = _normalize_text_args(args, kwargs)
         return await _call_with_plain_text_fallback(
             self.bot.send_photo, chat_id=chat_id, photo=as_input_file(photo), *args, **kwargs
         )
 
     async def send_document(self, chat_id: Any, document: Any, *args: Any, **kwargs: Any) -> Any:
+        args, kwargs = _normalize_text_args(args, kwargs)
         kwargs.pop("parse_mode", None)
         filename = kwargs.pop("file_name", None)
         return await _call_with_plain_text_fallback(

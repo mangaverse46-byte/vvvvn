@@ -68,7 +68,6 @@ def InlineKeyboardButton(text, *args, **kwargs):
         elif "stats" in callback: action = "الإحصائيات"
         elif "refresh" in callback: action = "تحديث"
         elif "share" in callback: action = "مشاركة"
-        elif "vip" in callback: action = "إدارة VIP"
         elif "gift" in callback: action = "إدارة الهدية"
         elif "reward" in callback: action = "المكافآت"
         else: action = "فتح"
@@ -1154,8 +1153,6 @@ ADMINS = [OWNER_ID]; OWNER_IDS = [OWNER_ID]
 MAX_WORKERS = 15
 CHECK_INTERVAL = 15*60
 BACKUP_INTERVAL = 24*3600
-VIP_PLANS = {"weekly":7*24*3600,"monthly":30*24*3600,"yearly":365*24*3600}
-VIP_PLAN_NAMES = {"weekly":"أسبوعي","monthly":"شهري","yearly":"سنوي"}
 
 BACKUP_DIR="backups"; os.makedirs(BACKUP_DIR,exist_ok=True)
 user_data={}; BOT_USERNAME=None; latest_manga_cache=[]
@@ -1233,13 +1230,12 @@ def _init_db():
         c = _conn()
         _enable_wal(c)
     c.executescript("""
-    CREATE TABLE IF NOT EXISTS users (uid INTEGER PRIMARY KEY, joined REAL NOT NULL, downloads INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS users (uid INTEGER PRIMARY KEY, joined REAL NOT NULL, downloads INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS user_languages (uid INTEGER PRIMARY KEY, language TEXT NOT NULL DEFAULT 'ar');
     CREATE TABLE IF NOT EXISTS favorites (uid INTEGER NOT NULL, identifier TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, manga_url TEXT NOT NULL, cover TEXT, last_chapter TEXT, notify INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (uid, identifier, source));
     CREATE TABLE IF NOT EXISTS fav_settings (uid INTEGER PRIMARY KEY, notifications_enabled INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS daily_usage (uid INTEGER PRIMARY KEY, last_reset REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0, bonus INTEGER NOT NULL DEFAULT 0, reset_expires REAL NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS vip_users (uid INTEGER PRIMARY KEY, plan TEXT NOT NULL, started REAL NOT NULL, expires REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS referrals (owner_id INTEGER NOT NULL, referred_id INTEGER NOT NULL, ts REAL NOT NULL, rewarded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, referred_id));
     CREATE TABLE IF NOT EXISTS manga_share_links (code TEXT PRIMARY KEY, source TEXT NOT NULL, identifier TEXT NOT NULL, created_at REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS bots (bid TEXT PRIMARY KEY, token TEXT NOT NULL, name TEXT NOT NULL, target_id INTEGER, added REAL NOT NULL, added_by INTEGER, last_sent REAL NOT NULL DEFAULT 0);
@@ -1248,6 +1244,8 @@ def _init_db():
     CREATE TABLE IF NOT EXISTS download_stats (id INTEGER PRIMARY KEY CHECK (id = 1), total_downloads INTEGER NOT NULL DEFAULT 0);
     INSERT OR IGNORE INTO download_stats (id, total_downloads) VALUES (1, 0);
     """)
+    user_cols = [r["name"] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+    if "points" not in user_cols: c.execute("ALTER TABLE users ADD COLUMN points INTEGER NOT NULL DEFAULT 0")
     cols = [r["name"] for r in c.execute("PRAGMA table_info(daily_usage)").fetchall()]
     if "merge_used" not in cols: c.execute("ALTER TABLE daily_usage ADD COLUMN merge_used INTEGER NOT NULL DEFAULT 0")
     if "merge_bonus" not in cols: c.execute("ALTER TABLE daily_usage ADD COLUMN merge_bonus INTEGER NOT NULL DEFAULT 0")
@@ -1263,6 +1261,7 @@ def _init_db():
         PRIMARY KEY (code, uid))""")
     # Complaints are delivered directly to the owner and are never stored.
     c.execute("DROP TABLE IF EXISTS complaints")
+    c.execute("DROP TABLE IF EXISTS vip_users")
     c.commit()
     gift_cols = [r["name"] for r in c.execute("PRAGMA table_info(gift_links)").fetchall()]
     for col, ddl in [("allowed_users","TEXT DEFAULT NULL"),("channel_id","TEXT DEFAULT NULL"),
@@ -1273,7 +1272,7 @@ def _init_db():
     c.commit()
 _init_db()
 
-REQUIRED_TABLES = {'users','settings','favorites','daily_usage','vip_users','referrals','bots','admins','banned','download_stats','fav_settings','gift_links','gift_claims'}
+REQUIRED_TABLES = {'users','settings','favorites','daily_usage','referrals','bots','admins','banned','download_stats','fav_settings','gift_links','gift_claims'}
 def _validate_db_file(path):
     if not os.path.exists(path): return False, "الملف غير موجود"
     if os.path.getsize(path) < 4096: return False, "الملف تالف"
@@ -1288,13 +1287,13 @@ def _validate_db_file(path):
 
 # ============ Settings ============
 DEFAULTS = {
-    "welcome_message":"🌟 مرحباً بك في بوت المانجا 🌟\n\n📖 اختر من الأزرار أدناه:",
+    "welcome_message":"✦ MANGA VIRUS ✦\n\nأهلاً بك في عالم المانجا والمانهوا.\nاكتشف أعمالك المفضلة، تابع أحدث الفصول، وحمّل قراءتك بصيغة PDF.",
     "bdf_image":None,"welcome_image":None,"favorites_image":None,"results_image":None,"sources_image":None,
     "force_sub_channels":[],"force_sub_message":"⚠️ يجب الاشتراك في القنوات أولاً\n\nاشترك ثم اضغط تحقق ✅",
     "force_sub_image":None,"force_sub_buttons":{},
     "daily_reward_amount":100,"daily_reward_interval":86400,"merge_daily_limit":50,"merge_max_per_file":10,
     "single_caption":"[ Ch {chapter} ] {title}\n@{bot_username}",
-    "vip_contact_second":None,"allow_parallel_downloads":False,
+    "allow_parallel_downloads":False,
     "referral_bonus_single":50,"referral_bonus_merge":20,"maintenance_mode": False,
     "button_colors":{"success":"success","danger":"danger","primary":"primary"},
     "app_message_link":None,"tutorial_video_url":None,
@@ -1312,6 +1311,7 @@ def save_settings():
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, json.dumps(v, ensure_ascii=False)))
         c.commit()
 settings = load_settings()
+settings.pop("vip_contact_second", None)
 for k, v in DEFAULTS.items():
     if k not in settings: settings[k] = v
 # Migrate the former built-in caption once, while preserving custom admin captions.
@@ -1357,8 +1357,6 @@ def translate_ui_text(uid, value):
         "✍️ اكتب:": "✍️ Please type:",
         "⭐ المفضلات": "⭐ Favorites",
         "⚙️": "⚙️ Settings",
-        "VIP فقط 👑": "VIP only 👑",
-        "⭐ المفضلات لمشتركي VIP فقط": "⭐ Favorites are available to VIP members only.",
         "🔥 أحدث الفصول في المصدر المحدد:": "🔥 Latest chapters from the selected source:",
         "📚 اختر مصدر أحدث الفصول:": "📚 Choose a source for the latest chapters:",
         "❌ لا توجد مصادر متاحة حالياً.": "❌ No sources are currently available.",
@@ -1530,7 +1528,6 @@ def translate_ui_text(uid, value):
         "📤 يتم إرسال الملف إلى تيليجرام...": "📤 Sending the file to Telegram...",
         "⚡ نسبة الإنجاز:": "⚡ Progress:",
         "📦 الحجم المرسل:": "📦 Uploaded size:",
-        "💎 VIP": "💎 VIP",
         "أسبوعي / شهري / سنوي": "Weekly / Monthly / Yearly",
         "✨ المميزات:": "✨ Benefits:",
         "├ ♾️ تحميل غير محدود": "├ ♾️ Unlimited downloads",
@@ -1581,7 +1578,6 @@ def translate_ui_text(uid, value):
         "💳 رصيد الدمج غير كافٍ.": "💳 Not enough merge credits.",
         "المطلوب:": "Required:",
         "المتاح:": "Available:",
-        "يمكنك تجديد الرصيد أو ترقية حسابك إلى VIP.": "You can renew your balance or upgrade to VIP.",
         "⏳ يوجد تحميل آخر قيد التنفيذ.": "⏳ Another download is already in progress.",
         "انتظر حتى يكتمل ثم حاول مجدداً.": "Please wait until it finishes, then try again.",
         "❌ تعذّر بدء تحميل الفصل.": "❌ Could not start the chapter download.",
@@ -1601,9 +1597,6 @@ def translate_ui_text(uid, value):
         "وتجهيز PDF...": "and preparing the PDF...",
         "📊 المتبقي:": "📊 Remaining:",
         "❌ فشل التحميل": "❌ Download failed.",
-        "VIP فقط 👑": "VIP only 👑",
-        "🔒 ميزة VIP": "🔒 VIP feature",
-        "⭐ المفضلات لمشتركي VIP فقط": "⭐ Favorites are available to VIP members only.",
         "اختر:": "Choose:",
         "📚 اختر مصدر أحدث الفصول:": "📚 Choose a source for the latest chapters:",
         "🔥 أحدث الفصول في المصدر المحدد:": "🔥 Latest chapters from the selected source:",
@@ -1615,7 +1608,6 @@ def translate_ui_text(uid, value):
         "🔗 رابط مشاركة المانجا": "🔗 Manga sharing link",
         "💡 انسخ الرابط وشاركه مع أصدقائك": "💡 Copy the link and share it with your friends.",
         "✨ عند فتحه يفتح البوت ويعرض المانجا تلقائياً": "✨ Opening it will launch the bot and display the manga automatically.",
-        "👑 أنت VIP!": "👑 You are a VIP member!",
         "✨ تحميل غير محدود": "✨ Unlimited downloads",
         "⏰ تجديد:": "⏰ Resets in:",
         "⚡ تصفير:": "⚡ Reset in:",
@@ -1625,12 +1617,7 @@ def translate_ui_text(uid, value):
         "🎁 جرب هذا البوت!": "🎁 Try this bot!",
         "👤 تواصل مع الأدمن": "👤 Contact the admin",
         "👥 تواصل بديل": "👥 Alternative contact",
-        "💎 VIP": "💎 VIP",
-        "💎 تفاصيل VIP": "💎 VIP details",
-        "✅ أنت VIP": "✅ You are a VIP member.",
-        "❌ لست VIP": "❌ You are not a VIP member.",
         "💡 يمكنك الترقية": "💡 You can upgrade.",
-        "⏰ VIP — بلا انتظار": "⏰ VIP — No waiting",
         "⏰ الوقت": "⏰ Timers",
         "⏱️ مدة التجديد:": "⏱️ Reset interval:",
         "📅 مسجل:": "📅 Joined:",
@@ -1674,7 +1661,6 @@ def translate_ui_text(uid, value):
         "📎 حد الملف:": "📎 File limit:",
         "🔗 إحالة: فردي": "🔗 Referral: single",
         " / دمج": " / merge",
-        "👑 VIP: بلا حدود": "👑 VIP: Unlimited",
         "⚠️ هذا المصدر لم يعد متاحاً.": "⚠️ This source is no longer available.",
         "❌ تعذر جلب معلومات المانجا.": "❌ Could not retrieve manga information.",
         "❌ لا توجد فصول.": "❌ No chapters are available.",
@@ -1694,9 +1680,6 @@ def translate_ui_text(uid, value):
         "❌ لا توجد فصول": "❌ No chapters are available.",
         "⚠️ رابط المانجا غير موجود": "⚠️ Manga link not found.",
         "🔄": "🔄",
-        "VIP فقط 👑": "VIP only 👑",
-        "🔒 ميزة VIP": "🔒 VIP feature",
-        "⭐ المفضلات لمشتركي VIP فقط": "⭐ Favorites are available to VIP members only.",
         "⭐ المفضلات": "⭐ Favorites",
         "⚙️": "⚙️",
         "اختر:": "Choose:",
@@ -1706,25 +1689,20 @@ def translate_ui_text(uid, value):
         "🔕 الإشعارات معطلة": "🔕 Notifications disabled",
         "👤 حسابي": "👤 My Account",
         "👤 عضو عادي": "👤 Standard member",
-        "👑 عضو VIP — تحميل غير محدود": "👑 VIP member — Unlimited downloads",
         "📊 رصيدي": "📊 My balance",
         "📊 رصيد الفصول": "📊 Chapter balance",
         "🔗 مشاركة البوت": "🔗 Share the bot",
         "احصل على مكافآت لكل صديق:": "Earn rewards for every friend:",
         "رابطك:": "Your link:",
         "📤 مشاركة": "📤 Share",
-        "👑 ترقية VIP": "👑 Upgrade to VIP",
         "✨ المميزات:": "✨ Benefits:",
         "├ ♾️ تحميل غير محدود": "├ ♾️ Unlimited downloads",
         "├ ⭐ المفضلة": "├ ⭐ Favorites",
         "├ 🧩 دمج غير محدود": "├ 🧩 Unlimited merges",
         "└ ⚡ أولوية في الدعم": "└ ⚡ Priority support",
         "💬 تواصل:": "💬 Contact:",
-        "💎 تفاصيل VIP": "💎 VIP details",
-        "❌ لست VIP": "❌ You are not a VIP member.",
         "💡 يمكنك الترقية": "💡 You can upgrade.",
         "⏰ الوقت": "⏰ Timers",
-        "⏳ VIP — بلا انتظار": "⏳ VIP — No waiting",
         "✅ جاهز": "✅ Ready",
         "📅 مسجل:": "📅 Joined:",
         "⬇️ التحميلات:": "⬇️ Downloads:",
@@ -1738,7 +1716,6 @@ def translate_ui_text(uid, value):
         "📖 فردي": "📖 Single downloads",
         "🧩 دمج": "🧩 Merges",
         "👤 عضو عادي": "👤 Standard member",
-        "👑 عضو VIP — تحميل غير محدود": "👑 VIP member — Unlimited downloads",
         "📅 الخطة:": "📅 Plan:",
         "📅 أسبوع": "📅 Week",
         "📆 شهر": "📆 Month",
@@ -1749,11 +1726,7 @@ def translate_ui_text(uid, value):
         "🔗 مشاركة البوت": "🔗 Share the bot",
         "احصل على مكافآت لكل صديق:": "Earn rewards for every friend:",
         "رابطك:": "Your link:",
-        "👑 ترقية VIP": "👑 Upgrade to VIP",
-        "💎 تفاصيل VIP": "💎 VIP details",
-        "❌ لست VIP": "❌ You are not a VIP member.",
         "💡 يمكنك الترقية": "💡 You can upgrade.",
-        "⏰ VIP — بلا انتظار": "⏰ VIP — No waiting",
         "⏰ الوقت": "⏰ Timers",
         "⏱️ مدة التجديد:": "⏱️ Reset interval:",
         "📅 مسجل:": "📅 Joined:",
@@ -1773,7 +1746,6 @@ def translate_ui_text(uid, value):
         "💳 رصيد الدمج غير كافٍ.": "💳 Not enough merge credits.",
         "المطلوب:": "Required:",
         "المتاح:": "Available:",
-        "يمكنك تجديد الرصيد أو ترقية حسابك إلى VIP.": "You can renew your balance or upgrade to VIP.",
         "⏳ يوجد تحميل آخر قيد التنفيذ.": "⏳ Another download is already in progress.",
         "انتظر حتى يكتمل ثم حاول مجدداً.": "Please wait until it finishes, then try again.",
         "❌ تعذّر بدء تحميل الفصل.": "❌ Could not start the chapter download.",
@@ -1851,7 +1823,7 @@ def set_user_language(uid, language):
 def language_keyboard():
     return InlineKeyboardMarkup([[InlineKeyboardButton("🇬🇧 English", callback_data="language_en"), InlineKeyboardButton("🇮🇶 العربية", callback_data="language_ar")]])
 def language_prompt_text():
-    return "🌐 اختر لغة البوت / Choose Bot Language"
+    return "✦ MANGA VIRUS ✦\n\n🌐 اختر لغة تجربتك / Choose your language"
 def get_users_count(): return _conn().execute("SELECT COUNT(*) FROM users").fetchone()[0]
 def get_all_user_ids(): return [r["uid"] for r in _conn().execute("SELECT uid FROM users").fetchall()]
 def get_user_downloads(uid):
@@ -1864,20 +1836,155 @@ def get_user_joined(uid):
     except: return time.time()
     row = _conn().execute("SELECT joined FROM users WHERE uid=?", (u,)).fetchone()
     return row["joined"] if row else time.time()
-def increment_user_downloads(uid):
-    try: u = int(uid)
+def increment_user_downloads(uid, amount=1):
+    try:
+        u = int(uid)
+        amount = max(1, int(amount))
     except: return
     _execute(
-        """INSERT INTO users (uid, joined, downloads) VALUES (?,?,1)
-           ON CONFLICT(uid) DO UPDATE SET downloads = downloads + 1""",
-        (u, time.time()),
+        """INSERT INTO users (uid, joined, downloads) VALUES (?,?,?)
+           ON CONFLICT(uid) DO UPDATE SET downloads = downloads + excluded.downloads""",
+        (u, time.time(), amount),
     )
-def increment_download_count(uid=None):
+def increment_download_count(uid=None, chapter_count=1):
     _execute("UPDATE download_stats SET total_downloads = total_downloads + 1 WHERE id = 1")
-    if uid is not None: increment_user_downloads(uid)
+    if uid is not None:
+        increment_user_downloads(uid, chapter_count)
+        _execute("UPDATE users SET points = points + 1 WHERE uid=?", (int(uid),))
 def get_download_count():
     row = _conn().execute("SELECT total_downloads FROM download_stats WHERE id=1").fetchone()
     return row["total_downloads"] if row else 0
+
+def get_top_download_users(limit=10):
+    return _conn().execute(
+        "SELECT uid, downloads AS score FROM users WHERE downloads > 0 ORDER BY downloads DESC, joined ASC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+
+def get_top_referrers(limit=10):
+    return _conn().execute(
+        "SELECT owner_id AS uid, COUNT(*) AS score FROM referrals WHERE rewarded=1 GROUP BY owner_id ORDER BY score DESC, owner_id ASC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+
+def get_top_point_users(limit=10):
+    return _conn().execute(
+        "SELECT uid, points AS score FROM users WHERE points > 0 ORDER BY points DESC, joined ASC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+
+def build_top_keyboard(uid):
+    en = get_user_language(uid) == "en"
+    rows = [
+        [InlineKeyboardButton("📥 Top Downloads" if en else "📥 توب تحميل", callback_data="top_downloads")],
+        [InlineKeyboardButton("👥 Top Participants" if en else "👥 توب مشاركين", callback_data="top_participants")],
+        [InlineKeyboardButton("⭐ Top Points" if en else "⭐ توب أكثر نقاط", callback_data="top_points")],
+        [InlineKeyboardButton("⬅️ Back" if en else "⬅️ رجوع", callback_data="top_menu_back")],
+    ]
+    return InlineKeyboardMarkup(rows)
+
+def build_top_text(uid, kind):
+    en = get_user_language(uid) == "en"
+    configs = {
+        "top_downloads": (
+            get_top_download_users(),
+            "📥 توب تحميلات الفصول" if not en else "📥 Top Chapter Downloads",
+            "يعرض أكثر الأعضاء تحميلاً للفصول. كل فصل داخل ملف الدمج يُحسب بشكل مستقل." if not en else "Ranks members by chapters downloaded. Each chapter in a merged PDF counts separately.",
+            "فصل" if not en else "chapters",
+        ),
+        "top_participants": (
+            get_top_referrers(),
+            "👥 توب المشاركين عبر رابط الدعوة" if not en else "👥 Top Invite Participants",
+            "يعرض أكثر الأعضاء الذين جلبوا مشاركين جدد عبر رابط الدعوة بعد إكمالهم الاشتراك." if not en else "Ranks members who invited the most new users through their invite link after they complete subscription.",
+            "مشارك" if not en else "participants",
+        ),
+        "top_points": (
+            get_top_point_users(),
+            "⭐ توب أكثر نقاط" if not en else "⭐ Top Points",
+            "كل تحميل ناجح = نقطة واحدة، وكل دعوة مكتملة الاشتراك = 10 نقاط." if not en else "Each successful PDF download earns 1 point; each invited user who completes subscription earns 10 points.",
+            "نقطة" if not en else "points",
+        ),
+    }
+    rows, heading, description, unit = configs[kind]
+    lines = [heading, "", description, ""]
+    if not rows:
+        lines.append("لا توجد نتائج حتى الآن." if not en else "No results yet.")
+        return "\n".join(lines)
+    medals = ("🥇", "🥈", "🥉")
+    for index, row in enumerate(rows, 1):
+        medal = medals[index - 1] if index <= 3 else f"{index}."
+        lines.append(f"{medal} {row['uid']} — {row['score']:,} {unit}")
+    return "\n".join(lines)
+
+def build_admin_stats_text():
+    """Build an expanded, database-backed admin dashboard."""
+    c = _conn()
+    now = time.time()
+    day = now - 86400
+    week = now - 7 * 86400
+    month = now - 30 * 86400
+
+    total_users = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    joined_today = c.execute("SELECT COUNT(*) FROM users WHERE joined >= ?", (day,)).fetchone()[0]
+    joined_week = c.execute("SELECT COUNT(*) FROM users WHERE joined >= ?", (week,)).fetchone()[0]
+    joined_month = c.execute("SELECT COUNT(*) FROM users WHERE joined >= ?", (month,)).fetchone()[0]
+    total_downloads = get_download_count()
+    user_downloads = c.execute("SELECT COALESCE(SUM(downloads), 0) FROM users").fetchone()[0]
+    favorites = c.execute("SELECT COUNT(*) FROM favorites").fetchone()[0]
+    favorite_users = c.execute("SELECT COUNT(DISTINCT uid) FROM favorites").fetchone()[0]
+    notifications_on = c.execute("SELECT COUNT(*) FROM fav_settings WHERE notifications_enabled=1").fetchone()[0]
+    referrals = c.execute("SELECT COUNT(*) FROM referrals").fetchone()[0]
+    banned = c.execute("SELECT COUNT(*) FROM banned").fetchone()[0]
+    admins = c.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
+    arabic = c.execute("SELECT COUNT(*) FROM user_languages WHERE language='ar'").fetchone()[0]
+    english = c.execute("SELECT COUNT(*) FROM user_languages WHERE language='en'").fetchone()[0]
+    top_users = c.execute(
+        "SELECT uid, downloads FROM users WHERE downloads > 0 ORDER BY downloads DESC LIMIT 3"
+    ).fetchall()
+    average = (total_downloads / total_users) if total_users else 0
+
+    lines = [
+        "✦ MANGA VIRUS | ADMIN ANALYTICS ✦",
+        "",
+        "👥 المستخدمون",
+        f"├ الإجمالي: {total_users:,}",
+        f"├ اليوم: +{joined_today:,}",
+        f"├ آخر 7 أيام: +{joined_week:,}",
+        f"└ آخر 30 يوماً: +{joined_month:,}",
+        "",
+        "📥 التحميلات",
+        f"├ الإجمالي: {total_downloads:,}",
+        f"├ المسجلّة حسب المستخدمين: {user_downloads:,}",
+        f"└ المعدل لكل مستخدم: {average:.1f}",
+        "",
+        "⭐ التفاعل",
+        f"├ عناصر المفضلة: {favorites:,}",
+        f"├ مستخدمو المفضلة: {favorite_users:,}",
+        f"├ إشعارات مفعّلة: {notifications_on:,}",
+        f"└ الإحالات: {referrals:,}",
+        "",
+        "🛡️ الإدارة",
+        f"├ المحظورون: {banned:,}",
+        f"└ المشرفون الإضافيون: {admins:,}",
+        "",
+        "🌐 اللغة",
+        f"├ العربية: {arabic:,}",
+        f"└ English: {english:,}",
+    ]
+    if top_users:
+        lines.extend(["", "🏆 الأكثر تحميلاً"])
+        for index, row in enumerate(top_users, 1):
+            lines.append(f"{index}. {row['uid']} — {row['downloads']:,} تحميل")
+
+    lines.extend(["", f"🕒 آخر تحديث: {time.strftime('%Y-%m-%d %H:%M:%S')}"])
+    return "\n".join(lines)
+
+
+def get_admin_stats_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 تحديث الإحصائيات", callback_data="admin_stats")],
+        [InlineKeyboardButton("🔙 رجوع", callback_data="sec_broadcast_stats")],
+    ])
 
 # ============ Favorites ============
 def get_user_favs(uid):
@@ -1981,39 +2088,21 @@ def get_user_base(uid):
     rec = get_daily_usage(uid)
     if rec.get("reset_expires", 0) > time.time(): return 0
     return settings.get("daily_reward_amount", 100)
-def get_daily_remaining(uid):
-    if is_vip(uid): return float("inf")
-    rec = get_daily_usage(uid)
-    return max(0, (get_user_base(uid) + int(rec.get("bonus", 0))) - int(rec.get("used", 0)))
+def get_daily_remaining(uid): return float('inf')
 def add_bonus(uid, amount):
     try: u = int(uid)
     except: return
     get_daily_usage(u); _execute("UPDATE daily_usage SET bonus = bonus + ? WHERE uid=?", (amount, u))
 def refund_chapter(uid):
-    if is_vip(uid): return
     try: u = int(uid)
     except: return
     get_daily_usage(u); _execute("UPDATE daily_usage SET used = MAX(0, used - 1) WHERE uid=?", (u,))
-def try_deduct_chapter(uid, count=1):
-    if is_vip(uid): return True, -1
-    rec = get_daily_usage(uid)
-    base = 0 if rec.get("reset_expires", 0) > time.time() else settings.get("daily_reward_amount", 100)
-    bonus = int(rec.get("bonus", 0)); total = base + bonus
-    remaining = total - int(rec.get("used", 0))
-    if remaining < count: return False, remaining
-    new_used = int(rec.get("used", 0)) + count
-    if base > 0 and new_used >= base and not rec.get("single_reset_at"):
-        interval = settings.get("daily_reward_interval", 86400)
-        _execute("UPDATE daily_usage SET used = ?, single_reset_at = ? WHERE uid=?", (new_used, time.time() + interval, int(uid)))
-    else:
-        _execute("UPDATE daily_usage SET used = ? WHERE uid=?", (new_used, int(uid)))
-    return True, remaining - count
+def try_deduct_chapter(uid, count=1): return True, -1
 def get_merge_base(uid):
     rec = get_daily_usage(uid)
     if rec.get("reset_expires", 0) > time.time(): return 0
     return settings.get("merge_daily_limit", 50)
 def get_merge_remaining(uid):
-    if is_vip(uid): return float("inf")
     rec = get_daily_usage(uid)
     return max(0, (get_merge_base(uid) + int(rec.get("merge_bonus", 0))) - int(rec.get("merge_used", 0)))
 def add_merge_bonus(uid, amount):
@@ -2021,12 +2110,10 @@ def add_merge_bonus(uid, amount):
     except: return
     get_daily_usage(u); _execute("UPDATE daily_usage SET merge_bonus = merge_bonus + ? WHERE uid=?", (amount, u))
 def refund_merge(uid, count):
-    if is_vip(uid): return
     try: u = int(uid)
     except: return
     get_daily_usage(u); _execute("UPDATE daily_usage SET merge_used = MAX(0, merge_used - ?) WHERE uid=?", (count, u))
 def try_deduct_merge(uid, count=1):
-    if is_vip(uid): return True, -1
     rec = get_daily_usage(uid)
     mbase = 0 if rec.get("reset_expires", 0) > time.time() else settings.get("merge_daily_limit", 50)
     mbonus = int(rec.get("merge_bonus", 0)); total = mbase + mbonus
@@ -2070,45 +2157,6 @@ def get_time_until_reset(uid=None, kind="single"):
     delta = max(0, end - now); t = int(delta)
     h, rem = divmod(t, 3600); m, s = divmod(rem, 60); return h, m, s
 
-# ============ VIP ============
-def is_vip(uid):
-    try: u = int(uid)
-    except: return False
-    row = _conn().execute("SELECT expires FROM vip_users WHERE uid=?", (u,)).fetchone()
-    return bool(row and row["expires"] >= time.time())
-def get_vip_info(uid):
-    try: u = int(uid)
-    except: return None
-    row = _conn().execute("SELECT plan, started, expires FROM vip_users WHERE uid=?", (u,)).fetchone()
-    return {"plan": row["plan"], "started": row["started"], "expires": row["expires"]} if row else None
-def add_vip(uid, plan):
-    if plan not in VIP_PLANS: return False
-    try: u = int(uid)
-    except: return False
-    now = time.time()
-    existing = _conn().execute("SELECT expires FROM vip_users WHERE uid=?", (u,)).fetchone()
-    base = existing["expires"] if existing and existing["expires"] > now else now
-    _execute("INSERT OR REPLACE INTO vip_users (uid, plan, started, expires) VALUES (?,?,?,?)", (u, plan, now, base + VIP_PLANS[plan])); return True
-def remove_vip(uid):
-    try: u = int(uid)
-    except: return False
-    with _write_lock:
-        c = _conn(); cur = c.execute("DELETE FROM vip_users WHERE uid=?", (u,)); c.commit(); return cur.rowcount > 0
-def get_all_vips(): return [str(r["uid"]) for r in _conn().execute("SELECT uid FROM vip_users").fetchall()]
-def get_expired_vips(): return [r["uid"] for r in _conn().execute("SELECT uid FROM vip_users WHERE expires < ?", (time.time(),)).fetchall()]
-def extend_all_vips(seconds):
-    now = time.time()
-    with _write_lock:
-        c = _conn(); users = c.execute("SELECT uid FROM users").fetchall(); count = 0
-        for row in users:
-            uid = row["uid"]
-            existing = c.execute("SELECT expires FROM vip_users WHERE uid=?", (uid,)).fetchone()
-            if existing and existing["expires"] > now:
-                c.execute("UPDATE vip_users SET expires = expires + ? WHERE uid=?", (seconds, uid))
-            else:
-                c.execute("INSERT OR REPLACE INTO vip_users (uid, plan, started, expires) VALUES (?,?,?,?)", (uid, "weekly", now, now + seconds))
-            count += 1
-        c.commit(); return count
 
 # ============ Referrals ============
 def already_referred(nid):
@@ -2507,7 +2555,7 @@ def create_chapters_markup(chs,page=0,ident=None,src="mangalik",uid=None):
     if ends:
         kb.append(ends)
 
-    if uid is not None and is_vip(uid):
+    if uid is not None:
         if is_favorite(uid, ident, src):
             kb.append([InlineKeyboardButton("🗑️ Remove from favorites" if en else "🗑️ إزالة من المفضلة", callback_data=f"fav_remove_{src_short}")])
             kb.append([InlineKeyboardButton(("🔔 Notifications enabled" if get_fav_notify(uid, ident, src) else "🔕 Notifications disabled") if en else ("🔔 الإشعارات مفعلة" if get_fav_notify(uid, ident, src) else "🔕 الإشعارات معطلة"), callback_data=f"toggle_notify_{src_short}")])
@@ -2570,6 +2618,19 @@ def create_fav_list_markup(uid):
         kb.append([InlineKeyboardButton(f"📖 {clean_manga_title(f.get('title',''),f.get('identifier',''))[:35]}",callback_data=f"fav_open_{i}")])
     kb.append([InlineKeyboardButton(tt,callback_data="toggle_notifications"), InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")])
     return InlineKeyboardMarkup(kb),("Enabled" if n else "Disabled") if en else ("مفعلة" if n else "معطلة"),len(favs)
+
+
+def _favorites_caption(uid, count):
+    en = get_user_language(uid) == "en"
+    enabled = is_notifications_enabled(uid)
+    status = ("🔔 Chapter notifications: ON" if enabled else "🔕 Chapter notifications: OFF") if en else ("🔔 إشعارات الفصول: مفعّلة" if enabled else "🔕 إشعارات الفصول: متوقفة")
+    if count == 0:
+        if en:
+            return "⭐ My Favorites\n\nYour library is empty for now.\nSave any manga using the ⭐ Add to Favorites button and it will appear here.\n\n" + status
+        return "⭐ مكتبتي المفضّلة\n\n📚 لا توجد أعمال محفوظة حتى الآن.\nأضف أي مانجا إلى المفضّلة من زر ⭐ إضافة للمفضّلة، وستظهر هنا لتصل إليها بسرعة.\n\n" + status
+    if en:
+        return f"⭐ My Favorites ({count})\n\n📚 Your saved manga are listed below. Choose a title to open it.\n\n{status}"
+    return f"⭐ مكتبتي المفضّلة ({count})\n\n📚 هذه الأعمال التي حفظتها. اختر عنواناً لفتح المانجا ومتابعة فصولها.\n\n{status}"
 
 async def download_image_bytesio(url,referer=None):
     if not url: return None
@@ -2693,6 +2754,8 @@ async def check_subscription_and_continue(client,cb,pending=None):
             if at=='search': fm.text=f"/search {pending.get('query','')}"; await search_cmd(client,fm)
             elif at=='check': await check_cmd(client,fm)
             elif at=='start':
+                if pending.get('show_intro'):
+                    user_data.setdefault(uid, {})["first_start_intro_pending"] = True
                 if pending.get('gift_code'): await _process_gift_claim(client, cid, uid, pending['gift_code'])
                 if pending.get('show_data'):
                     sd = pending['show_data']
@@ -2783,7 +2846,7 @@ async def _show_manga_by_deeplink(client, cid, uid, src_short, ident):
             "page": 0, "source": src, "create_pdf_func": pdf, "manga_url": manga_url,
             "cover_url": cover_url, "genres": info.get("genres", []), "kind": info.get("kind", "")}
         bio = format_manga_bio((info.get("description") or "")[:300])
-        cap = f"{title}\n\n{bio}\n\n📖 {len(chapters)} فصل"
+        cap = f"✦ MANGA VIRUS | مكتبة الأعمال ✦\n\n📖 {html.escape(title)}\n\n{bio}\n\n📚 عدد الفصول: {len(chapters)}"
         user_data[uid]["base_caption"] = cap
         markup,_,_ = create_chapters_markup(chapters, 0, user_data[uid]["identifier"], src, uid)
         await _send_shared_manga_card(client, cid, info, cap, markup)
@@ -2819,50 +2882,48 @@ async def build_main_keyboard(uid):
     lang=get_user_language(uid) or "ar"
     if lang == "en":
         rows = [
-            [InlineKeyboardButton("🔎 Search Manga", callback_data="main_search")],
-            [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🔥 Latest Manga", callback_data="latest_manga_list")],
-            [InlineKeyboardButton("🏷️ Categories", callback_data="main_categories"), InlineKeyboardButton("❓ Help", callback_data="help_full")],
-            [InlineKeyboardButton("⭐ My Favorites", callback_data="fav_list")],
-            [InlineKeyboardButton("📩 Submit a Complaint", callback_data="complaint_start")],
-            [InlineKeyboardButton("🌐", callback_data="change_language")],
+            [InlineKeyboardButton("🔍 Explore & Search", callback_data="main_search")],
+            [InlineKeyboardButton("🔥 Latest Releases", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ My Library", callback_data="fav_list")],
+            [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🏷️ Categories", callback_data="main_categories")],
+            [InlineKeyboardButton("💬 Help Center", callback_data="help_full"), InlineKeyboardButton("📩 Contact Support", callback_data="complaint_start")],
+            [InlineKeyboardButton("🌐 Language", callback_data="change_language")],
         ]
         if settings.get("app_message_link"):
-            rows.append([InlineKeyboardButton("📲 Bot App", callback_data="send_app_message")])
+            rows.append([InlineKeyboardButton("📲 Manga Virus App", callback_data="send_app_message")])
         if settings.get("tutorial_video_url"):
-            rows.append([InlineKeyboardButton("🎬 Tutorial Video", url=settings["tutorial_video_url"])])
+            rows.append([InlineKeyboardButton("🎬 Quick Guide", url=settings["tutorial_video_url"])])
+        rows.append([InlineKeyboardButton("🏆 Top Bot", callback_data="top_menu")])
     else:
         rows = [
-            [InlineKeyboardButton("🔎 اكتب اسم المانجا", callback_data="main_search")],
-            [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🔥 أحدث المانجا", callback_data="latest_manga_list")],
-            [InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories"), InlineKeyboardButton("❓ مساعدة", callback_data="help_full")],
-            [InlineKeyboardButton("⭐ مفضلاتي", callback_data="fav_list")],
-            [InlineKeyboardButton("📩 تقديم شكوى", callback_data="complaint_start")],
-            [InlineKeyboardButton("🌐", callback_data="change_language")],
+            [InlineKeyboardButton("🔍 استكشف وابحث عن مانجا", callback_data="main_search")],
+            [InlineKeyboardButton("🔥 أحدث الإصدارات", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ مكتبتي", callback_data="fav_list")],
+            [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories")],
+            [InlineKeyboardButton("💬 مركز المساعدة", callback_data="help_full"), InlineKeyboardButton("📩 تواصل معنا", callback_data="complaint_start")],
+            [InlineKeyboardButton("🌐 اللغة", callback_data="change_language")],
         ]
         if settings.get("app_message_link"):
-            rows.append([InlineKeyboardButton("📲 تطبيق بوت", callback_data="send_app_message")])
+            rows.append([InlineKeyboardButton("📲 تطبيق Manga Virus", callback_data="send_app_message")])
         if settings.get("tutorial_video_url"):
-            rows.append([InlineKeyboardButton("🎬 آخر فيديو تعليمي", url=settings["tutorial_video_url"])])
+            rows.append([InlineKeyboardButton("🎬 دليل الاستخدام", url=settings["tutorial_video_url"])])
+        rows.append([InlineKeyboardButton("🏆 توب بوت", callback_data="top_menu")])
     return InlineKeyboardMarkup(rows)
 
 def _account_keyboard(uid=None):
     en = uid is not None and get_user_language(uid) == "en"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 My balance" if en else "📊 رصيدي",callback_data="acc_chapters"), InlineKeyboardButton("🔗 Share" if en else "🔗 مشاركة",callback_data="acc_share")],
-        [InlineKeyboardButton("⏰ Reset timer" if en else "⏰ وقت التجديد",callback_data="acc_daily_timer"), InlineKeyboardButton("👑 Upgrade to VIP" if en else "👑 ترقية VIP",callback_data="acc_upgrade")],
-        [InlineKeyboardButton("💎 VIP details" if en else "💎 تفاصيل VIP",callback_data="acc_vip_details"), InlineKeyboardButton("🔄 Refresh" if en else "🔄 تحديث",callback_data="my_account_refresh")],
+        [InlineKeyboardButton("🔄 Refresh" if en else "🔄 تحديث",callback_data="my_account_refresh")],
         [InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")],
     ])
 
 async def _show_my_account(client,msg,uid,edit=False):
-    if is_vip(uid): type_line="👑 عضو VIP — تحميل غير محدود"
-    else: type_line=f"👤 عضو عادي\n📖 فردي: {int(get_daily_remaining(uid))}\n🧩 دمج: {int(get_merge_remaining(uid))}"
+    type_line=f"👤 عضو\n📖 فردي: مجاني\n🧩 دمج: {int(get_merge_remaining(uid))}"
     type_line = translate_ui_text(uid, type_line)
     joined=time.strftime("%Y-%m-%d",time.localtime(get_user_joined(uid)))
     try:
         u=await client.get_chat(uid); un=f"@{u.username}" if u.username else "—"
     except: un="—"
-    text=translate_ui_text(uid, (f"👤 حسابي\n\n{type_line}\n\n🆔 المعرّف: {uid}\n📝 اليوزر: {un}\n"
+    text=translate_ui_text(uid, (f"✦ MANGA VIRUS | حسابي ✦\n\n{type_line}\n\n🆔 المعرّف: {uid}\n📝 اليوزر: {un}\n"
           f"📅 مسجل: {joined}\n⬇️ التحميلات: {get_user_downloads(uid)}"))
     if edit: await safe_edit(msg, text, _account_keyboard(uid))
     else:
@@ -2870,76 +2931,134 @@ async def _show_my_account(client,msg,uid,edit=False):
         except: pass
         await msg.reply_text(text,reply_markup=_account_keyboard(uid))
 
-async def _show_chapters_balance(client,msg,uid):
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid):
-        info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
-        await msg.reply_text(translate_ui_text(uid,f"📊 رصيد الفصول\n\n👑 أنت VIP!\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n\n✨ تحميل غير محدود"), reply_markup=kb); return
-    rec=get_daily_usage(uid); base=get_user_base(uid); bonus=int(rec.get("bonus",0))
+# Keep strong references to live countdown tasks; asyncio only keeps weak references.
+_balance_timer_tasks = set()
+
+
+def _chapters_balance_content(uid):
+    rec=get_daily_usage(uid)
+    base=get_user_base(uid); bonus=int(rec.get("bonus",0))
     used=int(rec.get("used",0)); total=base+bonus; rem=max(0,total-used)
     mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mused=int(rec.get("merge_used",0))
     mtotal=mbase+mbonus; mrem=max(0,mtotal-mused)
-    single_note=""; merge_note=""; forced_note=""
-    if rec.get("single_reset_at", 0) > time.time():
-        h,m,s=get_time_until_reset(uid, "single"); single_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
+    now=time.time()
+    merge_note=""; forced_note=""
+    if rec.get("merge_reset_at", 0) > now:
+        h,m,s=get_time_until_reset(uid, "merge")
+        merge_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
+    if rec.get("reset_expires", 0) > now:
+        h,m,s=get_time_until_reset(uid, "forced")
+        forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
+    en=get_user_language(uid)=="en"
+    if mrem>0:
+        balance_note="\n\n✅ حسابك لا يزال فيه رصيد." if not en else "\n\n✅ Your account still has balance."
+    else:
+        balance_note="\n\n⚠️ رصيد الدمج انتهى." if not en else "\n\n⚠️ Your merge balance is empty."
+    balance_text=(
+        f"📊 رصيدي\n\n"
+        f"📖 التحميل الفردي: مجاني\n\n"
+        f"🧩 رصيد الدمج\n"
+        f"الإجمالي: {mtotal:,}\n"
+        f"المستخدم: {mused:,}\n"
+        f"المتبقي: {mrem:,}"
+        f"{balance_note}{merge_note}{forced_note}"
+    )
+    timer_active = mrem<=0 and (
+        rec.get("reset_expires",0)>now or rec.get("merge_reset_at",0)>now
+    )
+    return translate_ui_text(uid,balance_text), timer_active
+
+
+async def _live_balance_timer(message, uid):
+    """Refresh the balance message once per second until its reset countdown ends."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            balance_text, timer_active = _chapters_balance_content(uid)
+            if not timer_active:
+                await message.edit_text(balance_text, reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")]
+                ]))
+                return
+            await message.edit_text(balance_text, reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")]
+            ]))
+        except Exception as exc:
+            # Telegram raises when the message is unchanged or was deleted.
+            if "message is not modified" in str(exc).lower():
+                continue
+            return
+
+
+def _daily_timer_label(uid):
+    h, m, sec = get_time_until_reset(uid, "merge")
+    if get_user_language(uid) == "en":
+        return f"⏰ Reset in: {h:02d}:{m:02d}:{sec:02d}"
+    return f"⏰ التجديد خلال: {h:02d}:{m:02d}:{sec:02d}"
+
+
+def _daily_timer_keyboard(uid):
+    en = get_user_language(uid) == "en"
+    rows = []
+    rec = get_daily_usage(uid)
     if rec.get("merge_reset_at", 0) > time.time():
-        h,m,s=get_time_until_reset(uid, "merge"); merge_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
-    if rec.get("reset_expires", 0) > time.time():
-        h,m,s=get_time_until_reset(uid, "forced"); forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
-    pct=int((rem/total)*10) if total>0 else 0; bar="█"*pct+"░"*(10-pct)
-    mpct=int((mrem/mtotal)*10) if mtotal>0 else 0; mbar="█"*mpct+"░"*(10-mpct)
-    await msg.reply_text(
-        translate_ui_text(uid, f"📊 رصيدي\n\n📖 فردي\n├ 🎯 {base}\n├ 🎁 {bonus}\n├ 📦 {total}\n├ ✅ {used}\n└ 🔋 {rem}\n[{bar}]{single_note}\n\n🧩 دمج\n├ 🎯 {mbase}\n├ 🎁 {mbonus}\n├ 📦 {mtotal}\n├ ✅ {mused}\n└ 🔋 {mrem}\n[{mbar}]{merge_note}{forced_note}"),
-        reply_markup=kb)
+        rows.append([InlineKeyboardButton(_daily_timer_label(uid), callback_data="acc_daily_timer_refresh")])
+    rows.append([InlineKeyboardButton("❌ Close" if en else "❌ إغلاق", callback_data="close_list")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _daily_timer_text(uid):
+    en = get_user_language(uid) == "en"
+    label = _daily_timer_label(uid)
+    if en:
+        return f"⏰ Merge balance reset\n\n{label}"
+    return f"⏰ مؤقت تجديد رصيد الدمج\n\n{label}"
+
+
+async def _live_daily_timer(message, uid):
+    """Keep the standalone reset timer text and button synchronized."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            rec = get_daily_usage(uid)
+            active = rec.get("merge_reset_at", 0) > time.time()
+            await message.edit_text(_daily_timer_text(uid), reply_markup=_daily_timer_keyboard(uid))
+            if not active:
+                return
+        except Exception as exc:
+            if "message is not modified" in str(exc).lower():
+                continue
+            return
+
+
+async def _show_chapters_balance(client,msg,uid):
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
+    balance_text,timer_active=_chapters_balance_content(uid)
+    sent=await msg.reply_text(balance_text,reply_markup=kb)
+    if timer_active:
+        task=asyncio.create_task(_live_balance_timer(sent,uid))
+        _balance_timer_tasks.add(task)
+        task.add_done_callback(_balance_timer_tasks.discard)
 
 async def _show_share_link(client,msg,uid):
     link=get_referral_link(uid)
-    text=translate_ui_text(uid, (f"🔗 مشاركة البوت\n\nاحصل على مكافآت لكل صديق:\n\n"
-          f"📖 فردي: +{settings.get('referral_bonus_single',50)}\n"
-          f"🧩 دمج: +{settings.get('referral_bonus_merge',20)}\n\n"
-          f"رابطك:\n{link}"))
+    text=translate_ui_text(uid, (f"🔗 مشاركة البوت\n\n"
+          f"🎁 ادعُ أصدقاءك واحصل على مكافأة عن كل صديق ينضم عبر رابطك:\n\n"
+          f"🧩 مكافأة دمج الفصول: +{settings.get('referral_bonus_merge',20)}\n\n"
+          f"📌 المكافأة مخصصة لدمج الفصول فقط.\n\n"
+          f"🔗 رابط الدعوة الخاص بك:\n{link}"))
     kb=InlineKeyboardMarkup([
         [InlineKeyboardButton("📤 Share" if get_user_language(uid)=="en" else "📤 مشاركة",url=f"https://t.me/share/url?url={quote(link)}&text={quote('🎁 Try this bot!' if get_user_language(uid)=='en' else '🎁 جرب هذا البوت!')}")],
         [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
     await msg.reply_text(text,reply_markup=kb)
 
-async def _show_vip_upgrade(client,msg,uid):
-    au=None
-    try: o=await client.get_chat(OWNER_ID); au=o.username
-    except: pass
-    cu=f"https://t.me/{au}" if au else f"tg://user?id={OWNER_ID}"
-    second=settings.get("vip_contact_second"); cu2=f"https://t.me/{str(second)[1:]}" if second and str(second).startswith("@") else None
-    en = get_user_language(uid) == "en"
-    rows=[[InlineKeyboardButton("👤 Contact admin" if en else "👤 تواصل مع الأدمن",url=cu)]]
-    if cu2: rows.append([InlineKeyboardButton("👥 Alternative contact" if en else "👥 تواصل بديل",url=cu2)])
-    rows.append([InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")])
-    await msg.reply_text(
-        translate_ui_text(uid, f"👑 ترقية VIP\n\n✨ المميزات:\n├ ♾️ تحميل غير محدود\n├ ⭐ المفضلة\n├ 🧩 دمج غير محدود\n└ ⚡ أولوية في الدعم\n\n💰 أسبوعي / شهري / سنوي\n\n💬 تواصل:"),
-        reply_markup=InlineKeyboardMarkup(rows))
-
-async def _show_vip_details(client,msg,uid):
+async def _show_daily_timer(client,msg,uid):
     en = get_user_language(uid) == "en"
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid):
-        info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
-        exp=time.strftime("%Y-%m-%d %H:%M",time.localtime(info["expires"]))
-        await msg.reply_text(translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), reply_markup=kb)
-    else: await msg.reply_text(translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), reply_markup=kb)
-
-async def _show_daily_timer(client,msg,uid):
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid): await msg.reply_text(translate_ui_text(uid, "⏰ VIP — بلا انتظار"),reply_markup=kb); return
-    rec=get_daily_usage(uid); base=get_user_base(uid); bonus=int(rec.get("bonus",0))
-    rem=max(0,(base+bonus)-int(rec.get("used",0)))
-    mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mrem=max(0,(mbase+mbonus)-int(rec.get("merge_used",0)))
-    if rec.get("single_reset_at",0)>time.time(): h,m,s=get_time_until_reset(uid,"single"); single_timer=f"⏳ {h:02d}:{m:02d}:{s:02d}"
-    else: single_timer="✅ جاهز"
-    if rec.get("merge_reset_at",0)>time.time(): h,m,s=get_time_until_reset(uid,"merge"); merge_timer=f"⏳ {h:02d}:{m:02d}:{s:02d}"
-    else: merge_timer="✅ جاهز"
-    unit = "hours" if get_user_language(uid) == "en" else "ساعة"
-    await msg.reply_text(
-        translate_ui_text(uid, f"⏰ الوقت\n\n📖 فردي\n├ 🔋 {rem}\n└ {single_timer}\n\n🧩 دمج\n├ 🔋 {mrem}\n└ {merge_timer}\n\n⏱️ مدة التجديد: {settings.get('daily_reward_interval',86400)//3600}") + f" {unit}",
-        reply_markup=kb)
+    sent=await msg.reply_text(_daily_timer_text(uid),reply_markup=_daily_timer_keyboard(uid))
+    rec=get_daily_usage(uid)
+    if rec.get("merge_reset_at",0)>time.time():
+        asyncio.create_task(_live_daily_timer(sent,uid))
 
 def create_backup_with_custom_token(tk,bn):
     ts=datetime.now().strftime("%Y%m%d_%H%M%S"); safe=re.sub(r'[^A-Za-z0-9_-]','_',bn)[:30]
@@ -2988,7 +3107,7 @@ async def send_zip_via_added_bots(manual=False):
             token=info.get("token"); target_id=info.get("target_id"); name=info.get("name","?")
             if not token or not target_id: failed+=1; continue
             zp,zn=create_backup_with_custom_token(token,name); sz=os.path.getsize(zp)/1024
-            cap=(f"💾 {title} - {name}\n\n📅 {time.strftime('%Y-%m-%d %H:%M')}\n👥 {get_users_count()}\n👑 VIP: {len(get_all_vips())}\n📥 {get_download_count()}\n📦 {sz:.1f} KB")
+            cap=(f"💾 {title} - {name}\n\n📅 {time.strftime('%Y-%m-%d %H:%M')}\n👥 {get_users_count()}\n📥 {get_download_count()}\n📦 {sz:.1f} KB")
             temp_bot=create_bot(token)
             try:
                 await temp_bot.send_document(chat_id=target_id,document=as_input_file(zp, filename=zn),caption=cap)
@@ -3055,21 +3174,336 @@ def get_admin_panel_kb():
     status = "🔓 إيقاف الصيانة" if settings.get("maintenance_mode") else "🔒 وضع الصيانة"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 الإحصائيات والبث",callback_data="sec_broadcast_stats")],
-        [InlineKeyboardButton("🖼️ الصور",callback_data="admin_images_section"), InlineKeyboardButton("📝 الرسائل",callback_data="admin_messages_section")],
-        [InlineKeyboardButton("📄 الأوصاف",callback_data="admin_captions_section"), InlineKeyboardButton("👑 VIP",callback_data="admin_vip_section")],
-        [InlineKeyboardButton("💾 النسخ",callback_data="admin_backup_section"), InlineKeyboardButton("🤖 البوتات",callback_data="admin_bots_section")],
-        [InlineKeyboardButton("⚙️ التحميل",callback_data="admin_download_settings")],
-        [InlineKeyboardButton("🔗 روابط أزرار المستخدمين",callback_data="admin_links_section")],
-        [InlineKeyboardButton("👮 الأدمنز",callback_data="admin_manage_admins"), InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
-        [InlineKeyboardButton("🎉 الهدايا",callback_data="admin_gifts_section"), InlineKeyboardButton("🔗 روابط الهدايا",callback_data="admin_gift_links")],
-        [InlineKeyboardButton("♻️ تصفير الفصول",callback_data="admin_reset_section")],
-        [InlineKeyboardButton("🧩 هدية دمج",callback_data="admin_merge_gifts")],
-        [InlineKeyboardButton("🧮 عدادات الدمج",callback_data="admin_merge_counters")],
+        [InlineKeyboardButton("🎨 تخصيص الواجهة",callback_data="admin_images_section"), InlineKeyboardButton("💬 الرسائل",callback_data="admin_messages_section")],
+        [InlineKeyboardButton("📝 الأوصاف",callback_data="admin_captions_section")],
+        [InlineKeyboardButton("💾 النسخ الاحتياطي",callback_data="admin_backup_section"), InlineKeyboardButton("🤖 إدارة البوتات",callback_data="admin_bots_section")],
+        [InlineKeyboardButton("⚙️ إعدادات التحميل",callback_data="admin_download_settings")],
+        [InlineKeyboardButton("🔗 روابط المستخدمين",callback_data="admin_links_section")],
+        [InlineKeyboardButton("👮 إدارة المشرفين",callback_data="admin_manage_admins"), InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
+        [InlineKeyboardButton("🎉 إدارة الهدايا",callback_data="admin_gifts_section"), InlineKeyboardButton("🔗 روابط الهدايا",callback_data="admin_gift_links")],
+        [InlineKeyboardButton("♻️ تصفير الأرصدة",callback_data="admin_reset_section")],
+        [InlineKeyboardButton("🧩 هدايا الدمج",callback_data="admin_merge_gifts"), InlineKeyboardButton("🧮 عدادات الدمج",callback_data="admin_merge_counters")],
         [InlineKeyboardButton("🚫 الحظر",callback_data="admin_ban_section"), InlineKeyboardButton("📢 الاشتراك الإجباري",callback_data="admin_forcesub_section")],
         [InlineKeyboardButton(status, callback_data="admin_toggle_maintenance")],
-        [InlineKeyboardButton("❌ إغلاق اللوحة",callback_data="close_list")]])
+        [InlineKeyboardButton("✦ إغلاق لوحة التحكم",callback_data="close_list")]])
 
 # ============ Handlers ============
+def build_help_text(uid):
+    if get_user_language(uid) == "en":
+        help_text = """📘 MANGA VIRUS | COMPLETE HELP CENTER
+
+Welcome to Manga Virus. This guide explains the features available to regular members.
+
+🔎 1. EXPLORE & SEARCH
+Use Explore & Search to find manga or manhwa by name.
+• Enter the title you want to find.
+• Choose one of the available sources.
+• Browse the results and select the correct title.
+• If nothing appears, try the English, original, or alternate title.
+You can also use /search followed by a title, for example: /search Solo Leveling.
+
+🔥 2. LATEST RELEASES
+Shows recently updated manga from the available sources.
+• Open Latest Releases.
+• Select a source.
+• Browse the manga and the latest chapter shown for each title.
+• Select a title to open its details and chapter list.
+This section is useful when you want to discover new updates without searching for a specific title.
+
+🏷️ 3. CATEGORIES
+Browse works by genre/category instead of typing a title.
+• Open Categories.
+• Choose a category.
+• Select a manga from the results to view its details and chapters.
+The available categories and results depend on the source connected to this section.
+
+📖 4. MANGA DETAILS & CHAPTER LIST
+A manga page can show its cover, title, type, genres, story description, number of chapters, and latest chapter.
+• The chapter list is arranged in pages.
+• Use the navigation controls to move between chapter pages.
+• Select the chapter you want, then choose whether to download it as PDF or read it online.
+• Some information may be unavailable if the source does not provide it.
+
+📄 5. DOWNLOAD A SINGLE CHAPTER
+Single-chapter PDF downloads are free and do not use the merge balance.
+1. Open a manga.
+2. Find the required chapter.
+3. Select it and choose Download PDF.
+4. Wait while the bot collects the chapter images and prepares the PDF.
+5. Open the PDF document sent in Telegram.
+The bot may show image-download and file-upload progress. If a source is temporarily unavailable, try again later.
+
+📖 6. READ ONLINE
+You can read a chapter inside Telegram without receiving a PDF file.
+1. Open a manga and select a chapter.
+2. Choose Read Online.
+3. Wait while the reader prepares the pages.
+4. Open the reader to view the chapter.
+Online reading does not deduct merge credits.
+
+🧩 7. MERGE MULTIPLE CHAPTERS
+Merge combines a selected chapter range into one PDF, or lets you read the selected chapters together online.
+1. Open a manga and choose the merge option.
+2. Enter the chapter range as start-end, for example: 1-10.
+3. Check the number of chapters selected.
+4. Choose Combined PDF or Read Online.
+5. For a PDF, wait until extraction and file preparation finish.
+Important:
+• Merge uses merge credits; the required balance is based on the number of selected chapters.
+• Single-chapter downloads are free; merged PDF chapters consume merge balance.
+• The maximum chapters per PDF is limited and shown by the bot when you start a merge.
+• If your balance is insufficient, wait for its renewal or use an available merge reward.
+• Large ranges take longer to process.
+• Online reading of the selected range does not deduct merge credits.
+
+⭐ 8. MY LIBRARY / FAVORITES
+Save manga to your personal library so you can return to them later.
+• Add a manga using the favorite control on its details page.
+• Open My Library to see your saved titles.
+• Select a saved title to reopen its details and chapters.
+• Remove a title when you no longer want it in your library.
+Your library belongs to your Telegram account.
+
+🔔 9. NEW-CHAPTER NOTIFICATIONS
+Notifications can alert you when a saved manga has a new chapter.
+• Enable or disable notifications from the library.
+• Each saved manga can have its own notification setting.
+• The overall notification setting can also be switched on or off.
+Notifications require the manga to be saved and the source to provide updated chapter information.
+
+👤 10. MY ACCOUNT
+The account page displays your Telegram user ID, username when available, registration date, membership type, and recorded downloads.
+• My Balance shows your merge-credit total, used amount, and remaining amount.
+• Single-chapter PDF downloads are free.
+• The merge balance is used for merged PDF chapters.
+• The renewal timer is shown when a timed renewal is active.
+• Refresh updates the account information shown by the bot.
+
+🔗 11. INVITE FRIENDS & SHARE
+The Share section provides your personal invitation link.
+• Copy the link and send it to friends.
+• An invitation is counted for rewards only after the invited person completes the required subscription step.
+• The merge reward amount is displayed in the Share section and may depend on the active bot settings.
+You can also share a specific manga from its details page. The special manga link opens that manga directly in the bot for the recipient.
+
+🏆 12. TOP BOT
+The leaderboard has three public rankings:
+• Top Downloads: ranks members by downloaded chapters. Each chapter inside a merged PDF counts separately.
+• Top Participants: ranks members by successful invitations after the invited people complete subscription.
+• Top Points: each successful PDF download earns 1 point, and each invited user who completes subscription earns 10 points.
+The ranking is based on the bot's recorded activity.
+
+🌐 13. LANGUAGE
+Choose Arabic or English from the Language option. Supported menus and messages will use the selected language.
+
+📩 14. CONTACT SUPPORT
+Use Contact Support to send a message about a problem or suggestion.
+For download problems, include:
+• Manga title.
+• Source name.
+• Chapter number.
+• A short description of what happened.
+Do not send your Telegram password, login code, or other private security information.
+
+🔐 15. SUBSCRIPTION CHECK
+If the bot asks you to join required channels, join all channels shown in the subscription message, then use the verification option. Some bot features remain unavailable until the required subscription is confirmed.
+
+⚠️ GENERAL NOTES
+• Manga and chapter availability depends on the external source.
+• A source may temporarily fail, change its pages, or stop responding.
+• Chapter names, covers, descriptions, and translations are provided by the source and may be incomplete.
+• Do not start another download while a previous operation is still running if the bot asks you to wait.
+• Use /cancel to cancel a text-entry operation when the bot is waiting for information.
+
+Manga Virus — your manga and manhwa companion."""
+    else:
+        help_text = """📘 مركز المساعدة | MANGA VIRUS
+
+أهلاً بك في بوت Manga Virus. هذا الدليل يشرح ميزات الاستخدام المتاحة لجميع الأعضاء، وطريقة الاستفادة من كل قسم.
+
+🔎 1. استكشف وابحث عن مانجا
+هذا القسم مخصص للعثور على المانجا أو المانهوا بالاسم.
+• اضغط «استكشف وابحث عن مانجا».
+• اكتب اسم العمل الذي تريد البحث عنه.
+• اختر أحد المصادر المتاحة.
+• تصفّح النتائج واضغط على العمل الصحيح.
+• إذا لم تظهر نتيجة، جرّب الاسم الإنجليزي أو الاسم الأصلي أو اسماً بديلاً.
+يمكنك أيضاً استخدام الأمر /search متبوعاً بالاسم، مثال:
+ /search Solo Leveling
+
+🔥 2. أحدث الإصدارات
+يعرض الأعمال التي حصلت على تحديثات أو فصول حديثة من المصادر المتاحة.
+• افتح «أحدث الإصدارات».
+• اختر المصدر الذي تريد تصفحه.
+• ستظهر قائمة الأعمال مع أحدث فصل متوفر عندما يقدّم المصدر هذه المعلومة.
+• اضغط على اسم العمل لفتح التفاصيل وقائمة الفصول.
+هذا القسم مناسب لمتابعة الجديد دون الحاجة إلى البحث عن اسم محدد.
+
+🏷️ 3. التصنيفات
+يساعدك هذا القسم على اكتشاف الأعمال حسب النوع أو التصنيف بدلاً من كتابة اسم المانجا.
+• افتح «التصنيفات».
+• اختر التصنيف الذي يناسبك.
+• تصفّح الأعمال الظاهرة.
+• اضغط على العمل لفتح معلوماته وفصوله.
+التصنيفات والنتائج المتاحة تعتمد على المصدر المرتبط بهذا القسم، وقد تختلف عن بقية المصادر.
+
+📖 4. تفاصيل المانجا وقائمة الفصول
+عند فتح أي عمل، تظهر صفحة معلوماته وقد تتضمن:
+• صورة الغلاف واسم المانجا.
+• نوع العمل والتصنيفات.
+• نبذة أو وصف القصة.
+• عدد الفصول المتوفرة.
+• رقم أحدث فصل عند توفره.
+تظهر الفصول على صفحات؛ استخدم أزرار التنقل للانتقال بين صفحات القائمة. اختر الفصل المطلوب لتظهر لك طرق فتحه. بعض المعلومات قد لا تظهر إذا كان المصدر لا يوفرها.
+
+📄 5. تحميل فصل واحد بصيغة PDF
+تحميل الفصل الواحد مجاني ولا يستهلك رصيد الدمج.
+1. افتح صفحة المانجا.
+2. ابحث عن الفصل المطلوب في قائمة الفصول.
+3. اضغط على الفصل واختر «تحميل PDF».
+4. انتظر حتى يجمع البوت صور الفصل ويجهّز ملف PDF.
+5. سيصلك ملف PDF داخل محادثة تيليجرام؛ افتحه لقراءة الفصل.
+قد يعرض البوت نسبة تقدم استخراج الصور وإرسال الملف. إذا كان المصدر متوقفاً مؤقتاً، حاول مرة أخرى لاحقاً.
+
+📖 6. القراءة المباشرة
+تتيح لك قراءة الفصل داخل تيليجرام دون استلام ملف PDF.
+1. افتح المانجا واختر الفصل.
+2. اختر «قراءة مباشرة».
+3. انتظر حتى يتم تجهيز صور الفصل.
+4. افتح القارئ لعرض صفحات الفصل.
+القراءة المباشرة لا تخصم من رصيد الدمج.
+
+🧩 7. دمج عدة فصول
+تستطيع تحديد مجموعة فصول وجمعها في ملف PDF واحد، أو فتحها للقراءة المباشرة ضمن جلسة واحدة.
+1. افتح صفحة المانجا واختر الدمج.
+2. أرسل نطاق الفصول بهذا الشكل: البداية-النهاية.
+3. مثال: 1-10 يعني اختيار الفصول من 1 إلى 10.
+4. راجع عدد الفصول التي تم تحديدها.
+5. اختر «ملف PDF مدمج» أو «قراءة مباشرة».
+6. إذا اخترت PDF، انتظر حتى ينتهي استخراج الصور وتجهيز الملف وإرساله.
+معلومات مهمة عن الدمج:
+• الدمج يستهلك رصيد الدمج، ويُحسب الرصيد حسب عدد الفصول المحددة.
+• تحميل فصل واحد بشكل منفرد مجاني، أما الفصول الموجودة داخل ملف PDF مدمج فتستهلك رصيد الدمج.
+• يوجد حد أقصى لعدد الفصول داخل الملف الواحد، ويعرضه البوت عند بدء عملية الدمج.
+• إذا لم يكن رصيدك كافياً، انتظر موعد التجديد أو استفد من مكافأة دمج متاحة.
+• كلما زاد عدد الفصول زاد وقت المعالجة.
+• اختيار القراءة المباشرة للفصول المحددة لا يخصم رصيد الدمج.
+
+⭐ 8. مكتبتي والمفضلة
+تسمح لك المكتبة بحفظ الأعمال التي تريد الرجوع إليها لاحقاً.
+• أضف المانجا إلى المفضلة من صفحة تفاصيلها.
+• افتح «مكتبتي» لمشاهدة الأعمال المحفوظة.
+• اضغط على أي عمل محفوظ لفتح تفاصيله وفصوله من جديد.
+• يمكنك إزالة العمل من المكتبة عندما لا تحتاج إليه.
+المكتبة مرتبطة بحساب تيليجرام الذي استخدمته مع البوت.
+
+🔔 9. تنبيهات الفصول الجديدة
+يمكن للبوت تنبيهك عند توفر فصل جديد لعمل محفوظ في مكتبتك.
+• فعّل أو أوقف التنبيهات من قسم المكتبة.
+• يمكن التحكم بتنبيه كل مانجا بصورة مستقلة.
+• يوجد أيضاً إعداد عام لتشغيل التنبيهات أو إيقافها.
+حتى تعمل التنبيهات، يجب أن يكون العمل محفوظاً وأن يوفّر مصدره معلومات تحديث الفصول.
+
+👤 10. حسابي
+تعرض صفحة الحساب معلوماتك المسجلة لدى البوت، ومنها:
+• معرّف تيليجرام الرقمي (ID).
+• اسم المستخدم إذا كان متوفراً.
+• تاريخ التسجيل.
+• نوع العضوية.
+• عدد التحميلات المسجلة.
+من داخل الحساب ستجد:
+• «رصيدي»: يعرض إجمالي رصيد الدمج، والرصيد المستخدم، والمتبقي.
+• التحميل الفردي: مجاني.
+• رصيد الدمج: مخصص للفصول التي تجمعها في ملف PDF واحد.
+• مؤقت التجديد: يظهر عندما يكون هناك موعد تجديد مفعّل.
+• «تحديث»: يعيد عرض بيانات الحساب الحالية.
+
+🔗 11. دعوة الأصدقاء ومشاركة الأعمال
+قسم «مشاركة» يعرض رابط الدعوة الشخصي الخاص بك.
+• انسخ رابطك وأرسله إلى أصدقائك.
+• لا تُحتسب الدعوة للمكافأة إلا بعد أن يكمل الشخص المدعو خطوة الاشتراك المطلوبة.
+• يعرض القسم مكافأة دمج الفصول المرتبطة بالدعوة، وقد تختلف قيمتها حسب إعدادات البوت الحالية.
+ويمكنك أيضاً مشاركة مانجا محددة من صفحة تفاصيلها. رابط مشاركة المانجا يفتح البوت عند المستلم ويعرض العمل المطلوب مباشرة.
+
+🏆 12. توب بوت
+يعرض ثلاثة أنواع من الترتيب بين أعضاء البوت:
+• توب تحميلات الفصول: يرتّب الأعضاء حسب عدد الفصول التي حمّلوها. كل فصل داخل ملف PDF مدمج يُحسب بشكل مستقل.
+• توب المشاركين: يعرض الأعضاء حسب عدد الأشخاص الذين دعوهم وأكملوا الاشتراك المطلوب.
+• توب أكثر نقاط: كل تحميل PDF ناجح يمنح نقطة واحدة، وكل شخص تتم دعوته ويكمل الاشتراك يمنح 10 نقاط.
+تعتمد النتائج على النشاط الذي سجّله البوت.
+
+🌐 13. اللغة
+من خيار «اللغة» تستطيع اختيار العربية أو English. ستظهر القوائم والرسائل المدعومة باللغة التي اخترتها.
+
+📩 14. تواصل معنا
+استخدم «تواصل معنا» لإرسال مشكلة أو اقتراح إلى فريق الدعم.
+إذا كانت المشكلة متعلقة بالتحميل، اذكر المعلومات التالية:
+• اسم المانجا.
+• اسم المصدر.
+• رقم الفصل.
+• شرح مختصر لما حدث أو رسالة الخطأ التي ظهرت.
+لا ترسل كلمة مرور تيليجرام أو رمز تسجيل الدخول أو أي معلومات أمنية خاصة.
+
+🔐 15. التحقق من الاشتراك
+إذا طلب منك البوت الاشتراك في قنوات محددة، اشترك في جميع القنوات الظاهرة في رسالة الاشتراك، ثم اضغط خيار التحقق. بعض ميزات البوت لن تعمل قبل تأكيد الاشتراك المطلوب.
+
+⚠️ ملاحظات عامة
+• توفر المانجا والفصول يعتمد على المصادر الخارجية.
+• قد يتوقف أحد المصادر مؤقتاً أو يغيّر طريقة عرض صفحاته.
+• الأغلفة والأوصاف وأسماء الفصول يوفرها المصدر، وقد تكون بعض المعلومات ناقصة.
+• إذا طلب منك البوت الانتظار بسبب عملية تحميل جارية، انتظر حتى تنتهي قبل بدء عملية أخرى.
+• استخدم الأمر /cancel لإلغاء إدخال نصي عندما يكون البوت بانتظار معلومات منك.
+
+Manga Virus — عالمك للمانجا والمانهوا."""
+    return help_text
+
+
+def build_help_pages(uid):
+    paragraphs = build_help_text(uid).split("\n\n")
+    pages = []
+    current = ""
+    for paragraph in paragraphs:
+        candidate = paragraph if not current else current + "\n\n" + paragraph
+        if len(candidate) <= 3200:
+            current = candidate
+        else:
+            if current:
+                pages.append(current)
+            while len(paragraph) > 3200:
+                pages.append(paragraph[:3200])
+                paragraph = paragraph[3200:]
+            current = paragraph
+    if current:
+        pages.append(current)
+    return pages
+
+
+def help_page_keyboard(uid, page, total, intro=False):
+    en = get_user_language(uid) == "en"
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Previous" if en else "⬅️ السابق", callback_data=("welcome_help_page_" if intro else "help_page_") + str(page - 1)))
+    if page < total - 1:
+        nav.append(InlineKeyboardButton("Next ➡️" if en else "التالي ➡️", callback_data=("welcome_help_page_" if intro else "help_page_") + str(page + 1)))
+    rows = [nav] if nav else []
+    if intro:
+        rows.append([InlineKeyboardButton("⏭ Skip" if en else "⏭ تخطي", callback_data="welcome_help_skip")])
+    else:
+        rows.append([InlineKeyboardButton("⬅️ Back" if en else "⬅️ رجوع", callback_data="help_back_home")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def send_welcome_help_page(client, cid, uid, page=0, message=None):
+    pages = build_help_pages(uid)
+    page = max(0, min(page, len(pages) - 1))
+    footer = f"\n\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\n\n📄 الصفحة {page + 1} من {len(pages)}"
+    markup = help_page_keyboard(uid, page, len(pages), intro=True)
+    if message:
+        await message.edit_text(pages[page] + footer, reply_markup=markup, disable_web_page_preview=True)
+    else:
+        await client.send_message(cid, pages[page] + footer, reply_markup=markup, disable_web_page_preview=True)
+
+
 async def _start_cmd_impl(client,message):
     uid=message.from_user.id
     if settings.get("maintenance_mode", False) and not is_admin_any(uid):
@@ -3077,6 +3511,8 @@ async def _start_cmd_impl(client,message):
     if is_banned(uid) and uid not in OWNER_IDS:
         await message.reply_text(translate_ui_text(uid,"🚫 أنت محظور")); return
     is_new=add_user(uid); ref_owner=None; gift_code=None; show_data=None
+    if is_new:
+        user_data.setdefault(uid, {})["first_start_intro_pending"] = True
     if len(message.text.split())>1:
         pl=message.text.split()[1]
         if pl.startswith("ref_"):
@@ -3107,17 +3543,20 @@ async def _start_cmd_impl(client,message):
     is_sub,_=await is_user_subscribed(client,uid)
     if not is_sub:
         pa={'type':'start'}
+        if user_data.get(uid, {}).get("first_start_intro_pending"): pa['show_intro'] = True
         if ref_owner: pa['referral_owner']=ref_owner
         if gift_code: pa['gift_code']=gift_code
         if show_data: pa['show_data']=show_data
         await send_subscription_prompt(client,uid,message.chat.id,pa); return
     await _try_reward_referral(client,uid)
     if gift_code: await _process_gift_claim(client, message.chat.id, uid, gift_code)
+    if user_data.get(uid, {}).pop("first_start_intro_pending", False):
+        await send_welcome_help_page(client, message.chat.id, uid, 0)
+        return
     if show_data:
         await _show_manga_by_deeplink(client, message.chat.id, uid, show_data['src'], show_data['ident'])
         return
     kb=await build_main_keyboard(uid); wt=settings.get("welcome_message","🌟 مرحباً!")
-    if is_vip(uid): wt+="\n\n👑 أنت VIP!"
     await send_message_with_image(client,message.chat.id,wt,"welcome_image",kb)
 
 
@@ -3146,9 +3585,10 @@ async def _try_reward_referral(client,new_uid):
     po=user_data.get(new_uid,{}).get("pending_referral_owner")
     if not po: return
     if not mark_rewarded(po,new_uid): return
-    add_bonus(po,settings.get("referral_bonus_single",50)); add_merge_bonus(po,settings.get("referral_bonus_merge",20))
+    add_merge_bonus(po,settings.get("referral_bonus_merge",20))
+    _execute("UPDATE users SET points = points + 10 WHERE uid=?", (int(po),))
     try:
-        await client.send_message(po,translate_ui_text(po,f"🎉 مبروك!\n\nحصلت على:\n📖 +{settings.get('referral_bonus_single',50)}\n🧩 +{settings.get('referral_bonus_merge',20)}"))
+        await client.send_message(po,translate_ui_text(po,f"🎉 مبروك!\n\nحصلت على مكافأة دمج الفصول:\n🧩 +{settings.get('referral_bonus_merge',20)}"))
     except: pass
     user_data.get(new_uid,{}).pop("pending_referral_owner",None)
 
@@ -3175,9 +3615,10 @@ async def search_cmd(client,message,query_override=None):
         # Cycle through Telegram's three supported button colors so adjacent sources differ.
         style = source_styles[index % len(source_styles)]
         rows.append([InlineKeyboardButton(label, callback_data=f"src_{source_code(sid)}", style=style)])
-    rows.append([InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")])
     if not sources:
         await message.reply_text(translate_ui_text(uid, "❌ لا توجد مصادر متاحة حالياً.")); return
+    rows.append([InlineKeyboardButton("🌐 Search all sources" if get_user_language(uid)=="en" else "🌐 بحث في جميع المصادر", callback_data="src_all", style="success")])
+    rows.append([InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")])
     await send_message_with_image(client, message.chat.id, translate_ui_text(uid, "🔍 اختر المصدر للبحث عن:\n") + query, "sources_image", InlineKeyboardMarkup(rows))
 
 @app.on_message(filters.command("check"))
@@ -3200,11 +3641,11 @@ async def admin_panel(client,message):
     if not is_admin_any(uid): await message.reply_text("⛔ غير مصرح"); return
     if is_added_admin(uid) and not is_main_admin(uid):
         kb=InlineKeyboardMarkup([
-            [InlineKeyboardButton("👑 VIP",callback_data="admin_vip_section"), InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
+            [InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
             [InlineKeyboardButton("🎁 هدية للجميع",callback_data="admin_gift_all"), InlineKeyboardButton("🎯 لفرد",callback_data="admin_gift_one")],
             [InlineKeyboardButton("❌ إغلاق",callback_data="close_list")]])
         await message.reply_text("🛠️ لوحة الأدمن",reply_markup=kb); return
-    await message.reply_text("🛠️ لوحة التحكم\n\n👇 اختر:", reply_markup=get_admin_panel_kb())
+    await message.reply_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nمرحباً بك في مركز إدارة البوت.\nاختر القسم الذي تريد إدارته:", reply_markup=get_admin_panel_kb())
 
 # ============ Unified Callback ============
 @app.on_callback_query()
@@ -3264,6 +3705,34 @@ async def unified_callback(client,callback):
         is_sub,_=await is_user_subscribed(client,uid)
         if not is_sub:
             await callback.answer(translate_ui_text(uid,"⚠️ اشترك أولاً"),show_alert=True); await send_subscription_prompt(client,uid,cid); return
+    if data == "top_menu":
+        await msg.edit_text(
+            "🏆 توب بوت\n\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
+            else "🏆 Top Bot\n\nChoose a leaderboard:",
+            reply_markup=build_top_keyboard(uid),
+        )
+        await callback.answer()
+        return
+    if data == "top_menu_back":
+        await msg.edit_text(
+            "🏆 توب بوت\n\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
+            else "🏆 Top Bot\n\nChoose a leaderboard:",
+            reply_markup=build_top_keyboard(uid),
+        )
+        await callback.answer()
+        return
+    if data in ("top_downloads", "top_participants", "top_points"):
+        await msg.edit_text(build_top_text(uid, data), reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ رجوع" if get_user_language(uid) != "en" else "⬅️ Back", callback_data="top_menu_back")],
+            [InlineKeyboardButton("🏠 الرئيسية" if get_user_language(uid) != "en" else "🏠 Home", callback_data="top_home")],
+        ]))
+        await callback.answer()
+        return
+    if data == "top_home":
+        welcome = "🖤 Welcome to Manga Virus 🦠" if get_user_language(uid) == "en" else settings.get("welcome_message", "🌟 مرحباً!")
+        await msg.edit_text(welcome, reply_markup=await build_main_keyboard(uid))
+        await callback.answer()
+        return
     if data=="close_list":
         try: await msg.delete()
         except: pass
@@ -3291,11 +3760,42 @@ async def unified_callback(client,callback):
         try: await msg.delete()
         except: pass
         await callback.answer("❌"); return
-    if data in ("help_full","help"):
-        await callback.answer("❓")
-        await msg.reply_text(
-            translate_ui_text(uid, f"❓ مساعدة\n\n🔍 /search الاسم\n📚 4 مصادر\n\n📖 فردي: {settings.get('daily_reward_amount',100)}\n🧩 دمج: {settings.get('merge_daily_limit',50)}\n📎 حد الملف: {PDF_MAX_CHAPTERS}\n🔗 إحالة: فردي +{settings.get('referral_bonus_single',50)} / دمج +{settings.get('referral_bonus_merge',20)}\n👑 VIP: بلا حدود"),
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])); return
+    if data == "welcome_help_skip":
+        await callback.answer()
+        try: await msg.delete()
+        except: pass
+        welcome = "🖤 Welcome to Manga Virus 🦠" if get_user_language(uid) == "en" else settings.get("welcome_message", "🌟 مرحباً!")
+        await client.send_message(cid, welcome, reply_markup=await build_main_keyboard(uid))
+        return
+    if data == "help_back_home":
+        await callback.answer()
+        welcome = "🖤 Welcome to Manga Virus 🦠" if get_user_language(uid) == "en" else settings.get("welcome_message", "🌟 مرحباً!")
+        await msg.edit_text(welcome, reply_markup=await build_main_keyboard(uid))
+        return
+    if data in ("help_full", "help", "help_home", "welcome_help") or data.startswith(("help_topic_", "help_page_", "welcome_help_page_")):
+        await callback.answer()
+        intro = data == "welcome_help" or data.startswith("welcome_help_page_")
+        pages = build_help_pages(uid)
+        page = 0
+        prefix = "welcome_help_page_" if intro else "help_page_"
+        if data.startswith(prefix):
+            try:
+                page = int(data[len(prefix):])
+            except (TypeError, ValueError):
+                page = 0
+        page = max(0, min(page, len(pages) - 1))
+        footer = f"\n\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\n\n📄 الصفحة {page + 1} من {len(pages)}"
+        keyboard = help_page_keyboard(uid, page, len(pages), intro=intro)
+
+        try:
+            await msg.edit_text(pages[page] + footer, reply_markup=keyboard, disable_web_page_preview=True)
+        except Exception as exc:
+            # On the first open, if the menu message cannot be edited, send the first page.
+            if data in ("help_full", "help", "help_home", "welcome_help"):
+                await msg.reply_text(pages[page] + footer, reply_markup=keyboard, disable_web_page_preview=True)
+            else:
+                raise
+        return
     if data=="main_search":
         await callback.answer("🔍")
         user_data.setdefault(uid, {})["awaiting_search_query"] = True
@@ -3308,35 +3808,32 @@ async def unified_callback(client,callback):
     if data=="my_account_refresh": await callback.answer("🔄"); await _show_my_account(client,msg,uid,edit=True); return
     if data=="acc_chapters": await callback.answer("📊"); await _show_chapters_balance(client,msg,uid); return
     if data=="acc_share": await callback.answer("🔗"); await _show_share_link(client,msg,uid); return
-    if data=="acc_upgrade": await callback.answer("👑"); await _show_vip_upgrade(client,msg,uid); return
-    if data=="acc_vip_details": await callback.answer("💎"); await _show_vip_details(client,msg,uid); return
+    if data=="acc_daily_timer_refresh":
+        await callback.answer("🔄")
+        try:
+            await msg.edit_text(_daily_timer_text(uid), reply_markup=_daily_timer_keyboard(uid))
+        except Exception:
+            pass
+        return
     if data=="acc_daily_timer": await callback.answer("⏰"); await _show_daily_timer(client,msg,uid); return
     if data=="share_referral": await callback.answer("🔗"); await _show_share_link(client,msg,uid); return
-    if data=="vip_upgrade": await callback.answer("👑"); await _show_vip_upgrade(client,msg,uid); return
-    if data=="vip_info": await callback.answer("💎"); await _show_vip_details(client,msg,uid); return
 
     if data=="fav_list":
-        if not is_vip(uid):
-            await callback.answer(translate_ui_text(uid,"VIP فقط 👑"), show_alert=True)
-            try: await msg.delete()
-            except: pass
-            try:
-                o=await client.get_chat(OWNER_ID); au=o.username
-            except: au=None
-            rows=[[InlineKeyboardButton("📞 Contact" if get_user_language(uid)=="en" else "📞 تواصل", url=f"https://t.me/{au}" if au else f"tg://user?id={OWNER_ID}")],[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")]]
-            await msg.reply_text(translate_ui_text(uid, "🔒 ميزة VIP\n\n⭐ المفضلات لمشتركي VIP فقط"), reply_markup=InlineKeyboardMarkup(rows)); return
         m,s,c=create_fav_list_markup(uid)
         try: await msg.delete()
         except: pass
-        await send_message_with_image(client,cid,translate_ui_text(uid,f"⭐ المفضلات ({c})\n⚙️ {s}\n\nاختر:"),"favorites_image",m)
+        await send_message_with_image(client,cid,_favorites_caption(uid,c),"favorites_image",m)
         await callback.answer("⭐"); return
 
     if data=="toggle_notifications":
-        if not is_vip(uid): await callback.answer(translate_ui_text(uid,"VIP فقط 👑"),show_alert=True); return
         cur=is_notifications_enabled(uid); set_notifications_enabled(uid,not cur)
         m,s,c=create_fav_list_markup(uid)
-        try: await msg.edit_text(translate_ui_text(uid,f"⭐ ({c})\n⚙️ {s}\n\nاختر:"),reply_markup=m)
-        except: pass
+        caption=_favorites_caption(uid,c)
+        try:
+            await msg.edit_caption(caption=caption,reply_markup=m)
+        except Exception:
+            try: await msg.edit_text(caption,reply_markup=m)
+            except: pass
         await callback.answer("✅" if not cur else "❌"); return
 
     if data=="latest_manga_list":
@@ -3462,7 +3959,8 @@ async def unified_callback(client,callback):
     if data.startswith("sel_") or data.startswith("fav_open_") or data.startswith("latest_"):
         manga_url = None
         if data.startswith("sel_"):
-            _, src, idx = data.split("_"); idx=int(idx)
+            _, src_token, idx = data.split("_", 2); idx=int(idx)
+            src = source_from_code(src_token) or src_token
             results=user_data.get(uid,{}).get("search_results",[])
             if idx>=len(results): return
             item=results[idx]
@@ -3714,8 +4212,8 @@ async def unified_callback(client,callback):
             await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
         en = get_user_language(uid) == "en"
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📄 Download PDF" if en else "📄 تحميل PDF", callback_data=f"chpdf_{p[1]}_{idx}")],
-            [InlineKeyboardButton("📖 Read online" if en else "📖 قراءة مباشرة", callback_data=f"chread_{p[1]}_{idx}")],
+            [InlineKeyboardButton("🔵 📄 Download PDF" if en else "🔵 📄 تحميل PDF", callback_data=f"chpdf_{p[1]}_{idx}")],
+            [InlineKeyboardButton("🟢 📖 Read online" if en else "🟢 📖 قراءة مباشرة", callback_data=f"chread_{p[1]}_{idx}")],
         ])
         await msg.reply_text("Choose how to open this chapter:" if en else "اختَر طريقة فتح الفصل:", reply_markup=kb)
         await callback.answer()
@@ -3769,14 +4267,9 @@ async def unified_callback(client,callback):
             target=chs[idx]; disp='?'
             disp=str(target.get("display_text") or target.get("number") or target.get("num_str") or target.get("title") or "?")[:30]
             disp=re.sub(r"_+", " ", disp).strip() or "?"
-            success,rem=try_deduct_chapter(uid,1)
-            if not success:
-                await callback.answer(translate_ui_text(uid,"❌ لا رصيد"),show_alert=True)
-                kb=InlineKeyboardMarkup([[InlineKeyboardButton("🔗 Share" if get_user_language(uid)=="en" else "🔗 مشاركة",callback_data="share_referral"), InlineKeyboardButton("👑 VIP",callback_data="vip_upgrade")],[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-                await msg.reply_text(translate_ui_text(uid, "❌ لا يوجد رصيد\n\nادعُ صديقاً 🔗"),reply_markup=kb); return
+            # Single-chapter downloads are free; only merged downloads use credits.
             await callback.answer("⏳")
             lt = f"⏳ جاري تحميل الفصل {disp}...\n🔎 جاري استخراج صور الفصل..."
-            if rem>=0: lt += f"\n📊 المتبقي: {rem}"
             lm=await msg.reply_text(translate_ui_text(uid,lt))
             image_progress_state = {"last_update": 0}
 
@@ -3808,7 +4301,6 @@ async def unified_callback(client,callback):
                 )
                 buf = None
             if not buf:
-                refund_chapter(uid)
                 await lm.edit_text(translate_ui_text(uid, "❌ فشل التحميل"))
                 return
             increment_download_count(uid)
@@ -3888,7 +4380,6 @@ async def unified_callback(client,callback):
         return
 
     if data.startswith(("fav_add_","fav_remove_","toggle_notify_")):
-        if not is_vip(uid): await callback.answer(translate_ui_text(uid,"VIP فقط 👑"),show_alert=True); return
         src_short = data.split("_")[-1] if data.startswith("toggle_notify_") else data.split("_")[2]
         src = source_from_code(src_short)
         ident=user_data.get(uid, {}).get('identifier')
@@ -3922,48 +4413,116 @@ async def unified_callback(client,callback):
         ident=user_data[uid].get('identifier'); chs=user_data[uid].get('chapters',[])
         if not chs: await callback.answer(translate_ui_text(uid,"لا فصول"), show_alert=True); return
         user_data[uid]['awaiting_merge_range'] = {'src': src, 'ident': ident, 'chapters': chs}
-        mr = '♾️ VIP' if is_vip(uid) else str(int(get_merge_remaining(uid)))
+        mr = str(int(get_merge_remaining(uid)))
         mmax = PDF_MAX_CHAPTERS
         await msg.reply_text(translate_ui_text(uid,f"🧩 دمج الفصول\n\n📚 {len(chs)} فصل\n🔢 {mmax} حد أقصى\n💳 رصيد: {mr}\n\n📝 أرسل: البداية-النهاية\nمثال: 1-{mmax}\n\n/cancel"), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]]))
         await callback.answer("⏳"); return
+
+    if data == "src_all":
+        q = user_data.get(uid, {}).get("search_query")
+        if not q:
+            await callback.answer("⚠️", show_alert=True)
+            await safe_edit(msg, "/search")
+            return
+        await callback.answer("⏳")
+        await safe_edit(msg, "🌐 جاري البحث في جميع المصادر..." if get_user_language(uid)=="ar" else "🌐 Searching all sources...")
+        try:
+            sources = await asyncio.to_thread(get_sources, True)
+        except Exception:
+            sources = []
+        async def _search_one_source(source):
+            sid = str(source.get("id") or "")
+            if not sid:
+                return sid, str(source.get("name") or sid), []
+            try:
+                api = await asyncio.to_thread(get_source, sid)
+                found = await asyncio.to_thread(api.search, q)
+                return sid, str(source.get("name") or sid), list(found or [])[:10]
+            except Exception as exc:
+                print(f"Search all sources failed for {sid}: {exc}", flush=True)
+                return sid, str(source.get("name") or sid), []
+        batches = await asyncio.gather(*[_search_one_source(source) for source in sources])
+        combined = []
+        kb = []
+        for sid, source_name, found in batches:
+            for item in found:
+                if not isinstance(item, dict):
+                    continue
+                index = len(combined)
+                combined.append(item)
+                title = str(item.get("title") or "Manga")
+                label = f"📖 {title[:32]} · {source_name[:14]}"
+                kb.append([InlineKeyboardButton(label[:60], callback_data=f"sel_{source_code(sid)}_{index}")])
+        if not combined:
+            try: await msg.delete()
+            except: pass
+            await client.send_message(cid,
+                (f"❌ لم يتم العثور على نتائج في المصادر المتاحة.\n🔎 {q}" if get_user_language(uid)=="ar" else f"❌ No results found in available sources.\n🔎 {q}"),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 بحث جديد" if get_user_language(uid)=="ar" else "🔍 New search", callback_data="main_search")]]))
+            return
+        user_data.setdefault(uid, {})["search_results"] = combined
+        user_data[uid]["source"] = "all"
+        kb.append([InlineKeyboardButton("🔍 بحث جديد" if get_user_language(uid)=="ar" else "🔍 New search", callback_data="main_search"),
+                   InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)=="ar" else "❌ Close", callback_data="close_list")])
+        try: await msg.delete()
+        except: pass
+        caption = (f"✦ نتائج البحث في جميع المصادر ✦\n\n🔎 البحث: {q}\n📚 عدد النتائج: {len(combined)}" if get_user_language(uid)=="ar" else f"✦ Search results from all sources ✦\n\n🔎 Query: {q}\n📚 Results: {len(combined)}")
+        await send_message_with_image(client, cid, caption, "results_image", InlineKeyboardMarkup(kb))
+        return
 
     if data.startswith("src_"):
         src=source_from_code(data[4:]); q=user_data.get(uid,{}).get('search_query')
         if not q: await callback.answer("⚠️",show_alert=True); await safe_edit(msg,"/search"); return
         await callback.answer("⏳"); await safe_edit(msg,f"🔍 {q}")
         res=[]
+        source_error = False
         try:
             api=await asyncio.to_thread(get_source,src)
             res=await asyncio.to_thread(api.search,q)
-        except Exception:
-            # Keep internal API/provider errors out of the user-facing bot message.
-            await client.send_message(
-                cid,
-                translate_ui_text(uid, "❌ هذا المصدر غير متاح حالياً. جرّب مصدراً آخر أو أعد المحاولة لاحقاً."),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 بحث جديد", callback_data="main_search")]])
-            )
-            return
-        if not res:
+        except Exception as exc:
+            source_error = True
+            print(f"Source search failed for {src}: {exc}", flush=True)
+
+        if source_error or not res:
+            try:
+                sources = await asyncio.to_thread(get_sources, True)
+            except Exception:
+                sources = []
+            rows = []
+            source_styles = ("primary", "success", "danger")
+            for index, source in enumerate(sources):
+                sid = str(source.get("id") or "")
+                if not sid:
+                    continue
+                label = f"📚 {source.get('name') or sid}"[:60]
+                rows.append([InlineKeyboardButton(label, callback_data=f"src_{source_code(sid)}", style=source_styles[index % len(source_styles)])])
+            rows.append([InlineKeyboardButton("🌐 بحث في جميع المصادر" if get_user_language(uid)=="ar" else "🌐 Search all sources", callback_data="src_all", style="success")])
+            rows.append([InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)=="ar" else "❌ Close", callback_data="close_list")])
+            notice = ("❌ لا توجد نتائج في هذا المصدر." if not source_error else "⚠️ هذا المصدر غير متاح حالياً.")
+            if get_user_language(uid) == "en":
+                notice = ("❌ No results in this source." if not source_error else "⚠️ This source is currently unavailable.")
+            notice += f"\\n🔎 {q}\\n\\n" + ("اختر مصدراً آخر:" if get_user_language(uid)=="ar" else "Choose another source:")
             try: await msg.delete()
             except: pass
-            await client.send_message(cid, translate_ui_text(uid,f"❌ لا نتائج أو المصدر غير متاح\n{q}"),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 New search" if get_user_language(uid)=="en" else "🔍 بحث جديد",callback_data="main_search")],[InlineKeyboardButton("❌ إغلاق",callback_data="close_list")]])); return
+            await send_message_with_image(client, cid, notice, "sources_image", InlineKeyboardMarkup(rows))
+            return
+
         user_data[uid]["search_results"]=res; user_data[uid]["source"]=src
         kb=[]
         for i,item in enumerate(res):
             title=str(item.get("title") or "Manga")
-            kb.append([InlineKeyboardButton(f"📖 {title[:45]}",callback_data=f"sel_{src}_{i}")])
+            kb.append([InlineKeyboardButton(f"📖 {title[:45]}",callback_data=f"sel_{source_code(src)}_{i}")])
         kb.append([InlineKeyboardButton("🔍 New search" if get_user_language(uid)=="en" else "🔍 بحث جديد",callback_data="main_search"), InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")])
         try: await msg.delete()
         except: pass
-        await send_message_with_image(client,cid,translate_ui_text(uid,f"✅ {len(res)} نتيجة\n{q}"),"results_image",InlineKeyboardMarkup(kb)); return
+        await send_message_with_image(client,cid,translate_ui_text(uid,f"✦ نتائج البحث ✦\\n\\n🔎 البحث: {q}\\n📚 عدد النتائج: {len(res)}"),"results_image",InlineKeyboardMarkup(kb)); return
 
     # ============ ADMIN ============
     if is_admin_any(uid):
         if data == "admin_toggle_maintenance":
             current = settings.get("maintenance_mode", False); settings["maintenance_mode"] = not current; save_settings()
             await callback.answer("🔒" if not current else "🔓", show_alert=True)
-            try: await msg.edit_text("🛠️ لوحة التحكم الرئيسية", reply_markup=get_admin_panel_kb())
+            try: await msg.edit_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nاختر القسم المطلوب:", reply_markup=get_admin_panel_kb())
             except: pass
             return
         if data=="admin_links_section":
@@ -4155,7 +4714,7 @@ async def unified_callback(client,callback):
         if data=="admin_panel_back":
             try: await msg.delete()
             except: pass
-            await msg.reply_text("🛠️ لوحة التحكم الرئيسية",reply_markup=get_admin_panel_kb())
+            await msg.reply_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nاختر القسم المطلوب:",reply_markup=get_admin_panel_kb())
             await callback.answer("🔙"); return
         if data=="sec_broadcast_stats":
             await msg.edit_text(
@@ -4166,8 +4725,8 @@ async def unified_callback(client,callback):
             await msg.delete(); await msg.reply_text("📢 إرسال إعلان للمستخدمين\nأرسل نص الإعلان الذي تريد نشره للجميع.\n\nللإلغاء أرسل /cancel")
             user_data[uid]={'awaiting_broadcast':True}; await callback.answer("📢"); return
         if data=="admin_stats":
-            await msg.edit_text(f"📊 إحصائيات\n👥 {get_users_count()}\n📥 {get_download_count()}\n⭐ {count_total_favorites()}\n👑 {len(get_all_vips())}\n🔄 {time.strftime('%Y-%m-%d %H:%M:%S')}")
-            await callback.answer("📊"); return
+            await msg.edit_text(build_admin_stats_text(), reply_markup=get_admin_stats_keyboard())
+            await callback.answer("🔄 تم تحديث الإحصائيات"); return
         if data=="admin_reset_section":
             await msg.edit_text("♻️ تصفير الفصول", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("♻️ الجميع",callback_data="admin_reset_all_confirm"), InlineKeyboardButton("👤 عضو",callback_data="admin_reset_one")],[InlineKeyboardButton("❌",callback_data="close_list")]]))
             await callback.answer("♻️"); return
@@ -4233,46 +4792,6 @@ async def unified_callback(client,callback):
             settings["allow_parallel_downloads"] = not settings.get("allow_parallel_downloads", False); save_settings()
             await callback.answer("✅" if settings["allow_parallel_downloads"] else "❌", show_alert=True)
             await _reopen_admin_page(client, uid, msg, "admin_download_settings"); return
-        if data=="admin_vip_section":
-            sc=settings.get("vip_contact_second")
-            await msg.edit_text(f"👑 إدارة الـ VIP ({len(get_all_vips())})\nالزر الثاني: {sc or 'غير محدد'}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("➕ إضافة عضو VIP",callback_data="admin_vip_add"), InlineKeyboardButton("🗑️ إزالة عضو VIP",callback_data="admin_vip_remove")],[InlineKeyboardButton("🎁 VIP مجاني للجميع",callback_data="admin_vip_all_1day")],[InlineKeyboardButton("👥 تعديل زر التواصل",callback_data="admin_set_vip_contact")],[InlineKeyboardButton("📋 قائمة المشتركين",callback_data="admin_vip_list"), InlineKeyboardButton("❌ إغلاق",callback_data="close_list")]]))
-            await callback.answer("👑"); return
-        if data=="admin_set_vip_contact":
-            await msg.edit_text(f"👥 الحالي: {settings.get('vip_contact_second') or 'غير محدد'}", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🗑️",callback_data="admin_del_vip_contact")],[InlineKeyboardButton("❌",callback_data="close_list")]]))
-            user_data[uid]={"awaiting_vip_contact":True}; await callback.answer("👥"); return
-        if data=="admin_del_vip_contact":
-            settings["vip_contact_second"]=None; save_settings(); user_data.pop(uid,None)
-            await msg.edit_text("👥 تم حذف جهة التواصل الإضافية الخاصة بـ VIP.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌",callback_data="close_list")]]))
-            await callback.answer("✅"); return
-        if data=="admin_vip_all_1day":
-            await msg.edit_text(f"منح VIP ليوم لـ {get_users_count()}؟", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅",callback_data="admin_vip_all_1day_yes")],[InlineKeyboardButton("❌",callback_data="close_list")]]))
-            await callback.answer("⚠️"); return
-        if data=="admin_vip_all_1day_yes":
-            await callback.answer("⏳")
-            success=extend_all_vips(24*3600)
-            for u in get_all_user_ids():
-                try:
-                    await client.send_message(u,"🎉 VIP ليوم 👑"); await asyncio.sleep(0.05)
-                except: pass
-            await msg.edit_text(f"✅ {success}",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌",callback_data="close_list")]])); return
-        if data=="admin_vip_add":
-            await msg.edit_text("👑 اختر مدة اشتراك VIP التي تريد منحها:", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📅 أسبوع",callback_data="vip_add_weekly"), InlineKeyboardButton("📆 شهر",callback_data="vip_add_monthly"), InlineKeyboardButton("🗓️ سنة",callback_data="vip_add_yearly")],[InlineKeyboardButton("❌",callback_data="close_list")]]))
-            await callback.answer("👑"); return
-        if data in ("vip_add_weekly","vip_add_monthly","vip_add_yearly"):
-            plan=data.replace("vip_add_",""); user_data[uid]={"awaiting_vip_user":plan}
-            await msg.delete(); await msg.reply_text(f"👑 منح اشتراك VIP: {VIP_PLAN_NAMES[plan]}\nأرسل آيدي المستخدم أو @username.\n\nللإلغاء أرسل /cancel")
-            await callback.answer("👑"); return
-        if data=="admin_vip_remove":
-            await msg.delete(); await msg.reply_text("👑 إزالة اشتراك VIP\nأرسل آيدي المستخدم أو @username.\n\nللإلغاء أرسل /cancel")
-            user_data[uid]={"awaiting_vip_remove":True}; await callback.answer("🗑️"); return
-        if data=="admin_vip_list":
-            vips=get_all_vips()
-            if not vips: await msg.edit_text("👑 لا يوجد أعضاء VIP حالياً.\n\nيمكنك إضافة مشترك جديد من خيارات إدارة VIP."); await callback.answer("📋"); return
-            txt="👑 قائمة أعضاء VIP\n\n🆔 آيدي العضو — الخطة — الأيام المتبقية\n\n"
-            for v in vips:
-                info=get_vip_info(v)
-                if info: txt+=f"• {v} — {VIP_PLAN_NAMES.get(info['plan'],'?')} — {max(0,int((info['expires']-time.time())//86400))} يوم\n"
-            await msg.edit_text(txt); await callback.answer("📋"); return
         if data=="admin_rewards_section":
             amt=settings.get("daily_reward_amount",100); iv=settings.get("daily_reward_interval",86400)//3600
             await msg.edit_text(f"🎁 إعدادات المكافآت اليومية\n\n💰 {amt}\n⏰ {iv} ساعة\n🔗 مفرد: {settings.get('referral_bonus_single',50)}\n🔗 دمج: {settings.get('referral_bonus_merge',20)}",
@@ -4529,13 +5048,13 @@ async def handle_all_text(client,message):
         if not selected: await message.reply_text(translate_ui_text(uid,"📚 لم يتم العثور على فصول ضمن هذا النطاق.\nتحقق من أرقام الفصول وأرسل نطاقاً آخر.")); return
         count = len(selected); mmax = PDF_MAX_CHAPTERS
         if not info.pop("merge_method_confirmed", False):
-            info["pending_merge_reader_choice"] = {
+            user_data.setdefault(uid, {})["pending_merge_reader_choice"] = {
                 "src": src, "ident": ident, "all_chapters": chs,
                 "selected_chapters": selected, "start_num": start_num, "end_num": end_num,
             }
             kb = InlineKeyboardMarkup([
-                [InlineKeyboardButton("📄 ملف PDF مدمج", callback_data="mergepdf_confirm")],
-                [InlineKeyboardButton("📖 قراءة مباشرة", callback_data="mergeread_confirm")],
+                [InlineKeyboardButton("🔵 📄 ملف PDF مدمج", callback_data="mergepdf_confirm")],
+                [InlineKeyboardButton("🟢 📖 قراءة مباشرة", callback_data="mergeread_confirm")],
             ])
             await message.reply_text(
                 f"📚 تم تحديد {count} فصل ({start_num:g} → {end_num:g}).\nاختَر طريقة المتابعة:",
@@ -4543,9 +5062,8 @@ async def handle_all_text(client,message):
             )
             return
         if count > mmax: await message.reply_text(translate_ui_text(uid,f"📄 عدد الفصول يتجاوز الحد المسموح.\nطلبت {count} فصلاً، والحد الأقصى لهذا الملف {mmax} فصول.")); return
-        if not is_vip(uid):
-            remaining = get_merge_remaining(uid)
-            if remaining < count: await message.reply_text(translate_ui_text(uid,f"💳 رصيد الدمج غير كافٍ.\nالمطلوب: {count} فصل.\nالمتاح: {int(remaining)} فصل.\nيمكنك تجديد الرصيد أو ترقية حسابك إلى VIP.")); return
+        remaining = get_merge_remaining(uid)
+        if remaining < count: await message.reply_text(translate_ui_text(uid,f"💳 رصيد الدمج غير كافٍ.\nالمطلوب: {count} فصل.\nالمتاح: {int(remaining)} فصل.\nيمكنك تجديد الرصيد عند موعد التجديد أو الحصول على مكافآت دمج.")); return
         if not settings.get("allow_parallel_downloads", False):
             if is_downloading(uid) or not try_lock_download(uid): await message.reply_text(translate_ui_text(uid,"⏳ يوجد تحميل آخر قيد التنفيذ.\nانتظر حتى يكتمل ثم حاول مجدداً.")); return
         locked = not settings.get("allow_parallel_downloads", False)
@@ -4709,7 +5227,7 @@ async def handle_all_text(client,message):
                 merge_markup = build_merged_pdf_navigation(src)
                 await send_pdf_direct(chat_id=message.chat.id, document=buf, file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
                     caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm, reply_markup=merge_markup)
-                increment_download_count(uid)
+                increment_download_count(uid, chapter_count=len(selected))
             except Exception as upload_error:
                 refund_merge(uid, count)
                 print(f"[MTProto upload] {type(upload_error).__name__}: {upload_error}", flush=True)
@@ -4876,10 +5394,6 @@ async def handle_all_text(client,message):
                 await asyncio.sleep(0.05)
             except: f+=1
         user_data.pop(uid,None); await message.reply_text(f"🎉 اكتمل توزيع هدية الدمج\n✅ وصل إلى: {s} مستخدم\n❌ تعذّر الإرسال إلى: {f} مستخدم"); return
-    if user_data.get(uid,{}).get("awaiting_vip_contact"):
-        t=message.text.strip()
-        if t.startswith("@") and len(t)>=4: settings["vip_contact_second"]=t; save_settings(); user_data.pop(uid,None); await message.reply_text(f"✅ {t}"); return
-        await message.reply_text("👤 اسم المستخدم غير صحيح. أرسل معرفاً يبدأ بـ @ مثل @username."); return
     if user_data.get(uid,{}).get('awaiting_broadcast'):
         t=message.text; await message.reply_text("📢 بدأ إرسال الإعلان إلى المستخدمين.\nسأعرض لك عدد الرسائل الناجحة والفاشلة بعد الانتهاء.")
         s=f=0
@@ -4972,25 +5486,6 @@ async def handle_all_text(client,message):
             except: pass
         else: await message.reply_text(f"⚠️ تعذرت إضافة الأدمن: {m}")
         user_data.pop(uid,None); return
-    plan=user_data.get(uid,{}).get("awaiting_vip_user")
-    if plan:
-        t=message.text.strip(); tid=None
-        try: tid=int(t)
-        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
-        if add_vip(tid,plan):
-            info=get_vip_info(tid); dy=max(0,int((info["expires"]-time.time())//86400))
-            await message.reply_text(f"👑 تم تفعيل VIP للمستخدم {tid}\n📅 الخطة: {VIP_PLAN_NAMES[plan]}\n⏳ المدة المتبقية: {dy} يوم")
-            try: await client.send_message(tid,f"🎉 تم تفعيل اشتراك VIP لك!\n👑 الخطة: {VIP_PLAN_NAMES[plan]}")
-            except: pass
-        else: await message.reply_text("⚠️ تعذّر تفعيل VIP. تحقق من آيدي المستخدم وحالة اشتراكه.")
-        user_data.pop(uid,None); return
-    if user_data.get(uid,{}).get("awaiting_vip_remove"):
-        t=message.text.strip(); tid=None
-        try: tid=int(t)
-        except: await message.reply_text("👤 لم أتمكن من العثور على المستخدم. أرسل آيدي تيليجرام الرقمي فقط."); return
-        if remove_vip(tid): await message.reply_text(f"👑 تم إلغاء اشتراك VIP للمستخدم {tid}.")
-        else: await message.reply_text("⚠️ لم يتم إلغاء VIP. قد لا يكون المستخدم مشتركاً حالياً.")
-        user_data.pop(uid,None); return
     if user_data.get(uid,{}).get("awaiting_bot_token"):
         parts=[p.strip() for p in message.text.strip().split("|")]
         if len(parts)!=3: await message.reply_text("🤖 صيغة إضافة البوت غير صحيحة. أرسل البيانات بهذا الترتيب:\nاسم البوت | التوكن | آيدي الهدف"); return
@@ -5043,10 +5538,9 @@ async def handle_documents(client,message):
     user_data.pop(uid, None)
 
 async def check_new_chapters():
-    """Poll the Manga Engine for the newest chapter of VIP members' favorites."""
+    """Poll saved manga and notify users when new chapters are available."""
     for uid in get_all_user_ids():
-        # Favorites and chapter notifications are a VIP-only feature.
-        if not is_vip(uid) or not is_notifications_enabled(uid):
+        if not is_notifications_enabled(uid):
             continue
 
         for fav in get_fav_items(uid):
@@ -5094,16 +5588,10 @@ async def check_new_chapters():
                 # Keep the previous checkpoint so a failed fetch/send is retried next cycle.
                 continue
 
-async def check_vip_expiry():
-    for u in get_expired_vips():
-        try: await app.send_message(int(u),"⚠️ انتهى VIP")
-        except: pass
-        remove_vip(u)
-
 async def periodic_check():
     while True:
         await asyncio.sleep(CHECK_INTERVAL)
-        await check_new_chapters(); await check_vip_expiry()
+        await check_new_chapters()
 
 if __name__ == "__main__":
     async def _bootstrap():
