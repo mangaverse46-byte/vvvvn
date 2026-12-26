@@ -2815,6 +2815,68 @@ def _chapters_balance_content(uid):
     return translate_ui_text(uid,balance_text), timer_active
 
 
+async def _live_balance_timer(message, uid):
+    """Refresh the balance message once per second until its reset countdown ends."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            balance_text, timer_active = _chapters_balance_content(uid)
+            if not timer_active:
+                await message.edit_text(balance_text, reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")]
+                ]))
+                return
+            await message.edit_text(balance_text, reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")]
+            ]))
+        except Exception as exc:
+            # Telegram raises when the message is unchanged or was deleted.
+            if "message is not modified" in str(exc).lower():
+                continue
+            return
+
+
+def _daily_timer_label(uid):
+    h, m, sec = get_time_until_reset(uid, "merge")
+    if get_user_language(uid) == "en":
+        return f"⏰ Reset in: {h:02d}:{m:02d}:{sec:02d}"
+    return f"⏰ التجديد خلال: {h:02d}:{m:02d}:{sec:02d}"
+
+
+def _daily_timer_keyboard(uid):
+    en = get_user_language(uid) == "en"
+    rows = []
+    rec = get_daily_usage(uid)
+    if rec.get("merge_reset_at", 0) > time.time():
+        rows.append([InlineKeyboardButton(_daily_timer_label(uid), callback_data="acc_daily_timer_refresh")])
+    rows.append([InlineKeyboardButton("❌ Close" if en else "❌ إغلاق", callback_data="close_list")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _daily_timer_text(uid):
+    en = get_user_language(uid) == "en"
+    label = _daily_timer_label(uid)
+    if en:
+        return f"⏰ Merge balance reset\n\n{label}"
+    return f"⏰ مؤقت تجديد رصيد الدمج\n\n{label}"
+
+
+async def _live_daily_timer(message, uid):
+    """Keep the standalone reset timer text and button synchronized."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            rec = get_daily_usage(uid)
+            active = rec.get("merge_reset_at", 0) > time.time()
+            await message.edit_text(_daily_timer_text(uid), reply_markup=_daily_timer_keyboard(uid))
+            if not active:
+                return
+        except Exception as exc:
+            if "message is not modified" in str(exc).lower():
+                continue
+            return
+
+
 async def _show_chapters_balance(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
     balance_text,timer_active=_chapters_balance_content(uid)
@@ -3281,14 +3343,7 @@ async def unified_callback(client,callback):
     if data=="acc_daily_timer_refresh":
         await callback.answer("🔄")
         try:
-            en=get_user_language(uid)=="en"
-            rec=get_daily_usage(uid)
-            close_button=InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")
-            if rec.get("merge_reset_at",0)>time.time():
-                markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[close_button]])
-            else:
-                markup=InlineKeyboardMarkup([[close_button]])
-            await msg.edit_reply_markup(reply_markup=markup)
+            await msg.edit_text(_daily_timer_text(uid), reply_markup=_daily_timer_keyboard(uid))
         except Exception:
             pass
         return
