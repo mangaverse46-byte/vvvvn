@@ -2754,6 +2754,8 @@ async def check_subscription_and_continue(client,cb,pending=None):
             if at=='search': fm.text=f"/search {pending.get('query','')}"; await search_cmd(client,fm)
             elif at=='check': await check_cmd(client,fm)
             elif at=='start':
+                if pending.get('show_intro'):
+                    user_data.setdefault(uid, {})["first_start_intro_pending"] = True
                 if pending.get('gift_code'): await _process_gift_claim(client, cid, uid, pending['gift_code'])
                 if pending.get('show_data'):
                     sd = pending['show_data']
@@ -3541,17 +3543,18 @@ async def _start_cmd_impl(client,message):
     is_sub,_=await is_user_subscribed(client,uid)
     if not is_sub:
         pa={'type':'start'}
+        if is_new: pa['show_intro'] = True
         if ref_owner: pa['referral_owner']=ref_owner
         if gift_code: pa['gift_code']=gift_code
         if show_data: pa['show_data']=show_data
         await send_subscription_prompt(client,uid,message.chat.id,pa); return
     await _try_reward_referral(client,uid)
     if gift_code: await _process_gift_claim(client, message.chat.id, uid, gift_code)
-    if show_data:
-        await _show_manga_by_deeplink(client, message.chat.id, uid, show_data['src'], show_data['ident'])
-        return
     if user_data.get(uid, {}).pop("first_start_intro_pending", False):
         await send_welcome_help_page(client, message.chat.id, uid, 0)
+        return
+    if show_data:
+        await _show_manga_by_deeplink(client, message.chat.id, uid, show_data['src'], show_data['ident'])
         return
     kb=await build_main_keyboard(uid); wt=settings.get("welcome_message","🌟 مرحباً!")
     await send_message_with_image(client,message.chat.id,wt,"welcome_image",kb)
