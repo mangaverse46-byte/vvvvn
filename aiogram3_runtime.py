@@ -162,6 +162,7 @@ class CallbackCompat:
         return getattr(self._callback, name)
 
     async def answer(self, *args: Any, **kwargs: Any) -> Any:
+        args, kwargs = _normalize_text_args(args, kwargs)
         return await self._callback.answer(*args, **kwargs)
 
 
@@ -186,6 +187,7 @@ class BotClientCompat:
         )
 
     async def send_document(self, chat_id: Any, document: Any, *args: Any, **kwargs: Any) -> Any:
+        args, kwargs = _normalize_text_args(args, kwargs)
         kwargs.pop("parse_mode", None)
         filename = kwargs.pop("file_name", None)
         return await _call_with_plain_text_fallback(
