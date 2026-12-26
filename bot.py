@@ -3703,7 +3703,26 @@ Manga Virus — your manga and manhwa companion."""
 • استخدم الأمر /cancel لإلغاء إدخال نصي عندما يكون البوت بانتظار معلومات منك.
 
 Manga Virus — عالمك للمانجا والمانهوا."""
-        await msg.reply_text(help_text, disable_web_page_preview=True)
+        # Telegram limits a text message to 4096 characters. The full guide is
+        # intentionally detailed, so split it at paragraph boundaries.
+        paragraphs = help_text.split("\\n\\n")
+        chunks = []
+        current = ""
+        for paragraph in paragraphs:
+            candidate = paragraph if not current else current + "\\n\\n" + paragraph
+            if len(candidate) <= 3800:
+                current = candidate
+                continue
+            if current:
+                chunks.append(current)
+            while len(paragraph) > 3800:
+                chunks.append(paragraph[:3800])
+                paragraph = paragraph[3800:]
+            current = paragraph
+        if current:
+            chunks.append(current)
+        for chunk in chunks:
+            await msg.reply_text(chunk, disable_web_page_preview=True)
         return
     if data=="main_search":
         await callback.answer("🔍")
