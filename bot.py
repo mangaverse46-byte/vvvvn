@@ -1849,6 +1849,76 @@ def get_download_count():
     row = _conn().execute("SELECT total_downloads FROM download_stats WHERE id=1").fetchone()
     return row["total_downloads"] if row else 0
 
+def build_admin_stats_text():
+    """Build an expanded, database-backed admin dashboard."""
+    c = _conn()
+    now = time.time()
+    day = now - 86400
+    week = now - 7 * 86400
+    month = now - 30 * 86400
+
+    total_users = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    joined_today = c.execute("SELECT COUNT(*) FROM users WHERE joined >= ?", (day,)).fetchone()[0]
+    joined_week = c.execute("SELECT COUNT(*) FROM users WHERE joined >= ?", (week,)).fetchone()[0]
+    joined_month = c.execute("SELECT COUNT(*) FROM users WHERE joined >= ?", (month,)).fetchone()[0]
+    total_downloads = get_download_count()
+    user_downloads = c.execute("SELECT COALESCE(SUM(downloads), 0) FROM users").fetchone()[0]
+    favorites = c.execute("SELECT COUNT(*) FROM favorites").fetchone()[0]
+    favorite_users = c.execute("SELECT COUNT(DISTINCT uid) FROM favorites").fetchone()[0]
+    notifications_on = c.execute("SELECT COUNT(*) FROM fav_settings WHERE notifications_enabled=1").fetchone()[0]
+    referrals = c.execute("SELECT COUNT(*) FROM referrals").fetchone()[0]
+    banned = c.execute("SELECT COUNT(*) FROM banned").fetchone()[0]
+    admins = c.execute("SELECT COUNT(*) FROM admins").fetchone()[0]
+    arabic = c.execute("SELECT COUNT(*) FROM user_languages WHERE language='ar'").fetchone()[0]
+    english = c.execute("SELECT COUNT(*) FROM user_languages WHERE language='en'").fetchone()[0]
+    top_users = c.execute(
+        "SELECT uid, downloads FROM users WHERE downloads > 0 ORDER BY downloads DESC LIMIT 3"
+    ).fetchall()
+    average = (total_downloads / total_users) if total_users else 0
+
+    lines = [
+        "✦ MANGA VIRUS | ADMIN ANALYTICS ✦",
+        "",
+        "👥 المستخدمون",
+        f"├ الإجمالي: {total_users:,}",
+        f"├ اليوم: +{joined_today:,}",
+        f"├ آخر 7 أيام: +{joined_week:,}",
+        f"└ آخر 30 يوماً: +{joined_month:,}",
+        "",
+        "📥 التحميلات",
+        f"├ الإجمالي: {total_downloads:,}",
+        f"├ المسجلّة حسب المستخدمين: {user_downloads:,}",
+        f"└ المعدل لكل مستخدم: {average:.1f}",
+        "",
+        "⭐ التفاعل",
+        f"├ عناصر المفضلة: {favorites:,}",
+        f"├ مستخدمو المفضلة: {favorite_users:,}",
+        f"├ إشعارات مفعّلة: {notifications_on:,}",
+        f"└ الإحالات: {referrals:,}",
+        "",
+        "🛡️ الإدارة",
+        f"├ المحظورون: {banned:,}",
+        f"└ المشرفون الإضافيون: {admins:,}",
+        "",
+        "🌐 اللغة",
+        f"├ العربية: {arabic:,}",
+        f"└ English: {english:,}",
+    ]
+    if top_users:
+        lines.extend(["", "🏆 الأكثر تحميلاً"])
+        for index, row in enumerate(top_users, 1):
+            lines.append(f"{index}. {row['uid']} — {row['downloads']:,} تحميل")
+
+    lines.extend(["", f"🕒 آخر تحديث: {time.strftime('%Y-%m-%d %H:%M:%S')}"])
+    return "\n".join(lines)
+
+
+def get_admin_stats_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 تحديث الإحصائيات", callback_data="admin_stats")],
+        [InlineKeyboardButton("🔙 رجوع", callback_data="sec_broadcast_stats")],
+    ])
+
 # ============ Favorites ============
 def get_user_favs(uid):
     try: u = int(uid)
@@ -4201,8 +4271,8 @@ async def unified_callback(client,callback):
             await msg.delete(); await msg.reply_text("📢 إرسال إعلان للمستخدمين\nأرسل نص الإعلان الذي تريد نشره للجميع.\n\nللإلغاء أرسل /cancel")
             user_data[uid]={'awaiting_broadcast':True}; await callback.answer("📢"); return
         if data=="admin_stats":
-            await msg.edit_text(f"📊 إحصائيات\n👥 {get_users_count()}\n📥 {get_download_count()}\n⭐ {count_total_favorites()}\n🔄 {time.strftime('%Y-%m-%d %H:%M:%S')}")
-            await callback.answer("📊"); return
+            await msg.edit_text(build_admin_stats_text(), reply_markup=get_admin_stats_keyboard())
+            await callback.answer("🔄 تم تحديث الإحصائيات"); return
         if data=="admin_reset_section":
             await msg.edit_text("♻️ تصفير الفصول", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("♻️ الجميع",callback_data="admin_reset_all_confirm"), InlineKeyboardButton("👤 عضو",callback_data="admin_reset_one")],[InlineKeyboardButton("❌",callback_data="close_list")]]))
             await callback.answer("♻️"); return
