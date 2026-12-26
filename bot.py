@@ -2954,7 +2954,7 @@ def _daily_timer_label(uid):
 
 async def _live_balance_timer(message,uid):
     while True:
-        await asyncio.sleep(30)
+        await asyncio.sleep(1)
         try:
             rec=get_daily_usage(uid)
             if rec.get("merge_reset_at",0)<=time.time():
