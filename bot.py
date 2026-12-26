@@ -3543,7 +3543,7 @@ async def _start_cmd_impl(client,message):
     is_sub,_=await is_user_subscribed(client,uid)
     if not is_sub:
         pa={'type':'start'}
-        if is_new: pa['show_intro'] = True
+        if user_data.get(uid, {}).get("first_start_intro_pending"): pa['show_intro'] = True
         if ref_owner: pa['referral_owner']=ref_owner
         if gift_code: pa['gift_code']=gift_code
         if show_data: pa['show_data']=show_data
@@ -3773,7 +3773,6 @@ async def unified_callback(client,callback):
         return
     if data in ("help_full", "help", "help_home", "welcome_help") or data.startswith(("help_topic_", "help_page_", "welcome_help_page_")):
         await callback.answer()
-        help_text = build_help_text(uid)
         intro = data == "welcome_help" or data.startswith("welcome_help_page_")
         pages = build_help_pages(uid)
         page = 0
