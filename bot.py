@@ -2888,7 +2888,11 @@ async def _show_chapters_balance(client,msg,uid):
     else:
         balance_note="\n\n⚠️ رصيد الدمج انتهى." if not en else "\n\n⚠️ Your merge balance is empty."
     if mrem<=0:
-        kb=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]])
+        close_button=InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")
+        if rec.get("merge_reset_at",0)>time.time():
+            kb=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[close_button]])
+        else:
+            kb=InlineKeyboardMarkup([[close_button]])
     balance_text=(
         f"📊 رصيدي\n\n"
         f"📖 التحميل الفردي: مجاني\n\n"
@@ -2954,7 +2958,8 @@ async def _live_balance_timer(message,uid):
         try:
             rec=get_daily_usage(uid)
             if rec.get("merge_reset_at",0)<=time.time():
-                await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🟢 جاهز الآن" if get_user_language(uid)!="en" else "🟢 Ready now",callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
+                en=get_user_language(uid)=="en"
+                await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]]))
                 return
             await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
         except Exception:
@@ -3433,7 +3438,14 @@ async def unified_callback(client,callback):
     if data=="acc_daily_timer_refresh":
         await callback.answer("🔄")
         try:
-            await msg.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
+            en=get_user_language(uid)=="en"
+            rec=get_daily_usage(uid)
+            close_button=InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")
+            if rec.get("merge_reset_at",0)>time.time():
+                markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[close_button]])
+            else:
+                markup=InlineKeyboardMarkup([[close_button]])
+            await msg.edit_reply_markup(reply_markup=markup)
         except Exception:
             pass
         return
