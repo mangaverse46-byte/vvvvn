@@ -2940,15 +2940,12 @@ def _daily_timer_text(uid):
     interval=max(1,int(settings.get("daily_reward_interval",86400)//3600))
     unit="hours" if en else "ساعة"
     message=(
-        f"⏰ مركز تجديد الرصيد\\n"
-        f"━━━━━━━━━━━━━━\\n\\n"
-        f"🧩 رصيد دمج الفصول\\n"
-        f"├ 💎 الرصيد المتاح: {mrem}\\n"
-        f"├ 📍 الحالة: {status}\\n"
-        f"└ 🕒 موعد التجديد: {merge_timer}\\n\\n"
-        f"🔄 دورة التجديد\\n"
-        f"└ كل {interval} {unit}\\n\\n"
-        f"✨ يتم تحديث العد التنازلي تلقائياً كل 30 ثانية."
+        f"⏰ تجديد الرصيد\\n\\n"
+        f"💎 رصيد الدمج: {mrem}\\n"
+        f"📌 الحالة: {status}\\n"
+        f"🕒 التجديد: {merge_timer}\\n"
+        f"🔄 الدورة: كل {interval} {unit}\\n\\n"
+        f"⟳ تحديث تلقائي كل 30 ثانية."
     )
     return translate_ui_text(uid,message)
 
