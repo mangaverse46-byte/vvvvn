@@ -1259,6 +1259,7 @@ def _init_db():
         PRIMARY KEY (code, uid))""")
     # Complaints are delivered directly to the owner and are never stored.
     c.execute("DROP TABLE IF EXISTS complaints")
+    c.execute("DROP TABLE IF EXISTS vip_users")
     c.commit()
     gift_cols = [r["name"] for r in c.execute("PRAGMA table_info(gift_links)").fetchall()]
     for col, ddl in [("allowed_users","TEXT DEFAULT NULL"),("channel_id","TEXT DEFAULT NULL"),
@@ -1308,6 +1309,7 @@ def save_settings():
             c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, json.dumps(v, ensure_ascii=False)))
         c.commit()
 settings = load_settings()
+settings.pop("vip_contact_second", None)
 for k, v in DEFAULTS.items():
     if k not in settings: settings[k] = v
 # Migrate the former built-in caption once, while preserving custom admin captions.
