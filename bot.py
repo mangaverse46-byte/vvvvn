@@ -3705,11 +3705,11 @@ Manga Virus — your manga and manhwa companion."""
 Manga Virus — عالمك للمانجا والمانهوا."""
         # Telegram limits a text message to 4096 characters. The full guide is
         # intentionally detailed, so split it at paragraph boundaries.
-        paragraphs = help_text.split("\\n\\n")
+        paragraphs = help_text.split("\n\n")
         chunks = []
         current = ""
         for paragraph in paragraphs:
-            candidate = paragraph if not current else current + "\\n\\n" + paragraph
+            candidate = paragraph if not current else current + "\n\n" + paragraph
             if len(candidate) <= 3800:
                 current = candidate
                 continue
