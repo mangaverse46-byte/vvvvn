@@ -1288,7 +1288,7 @@ def _validate_db_file(path):
 
 # ============ Settings ============
 DEFAULTS = {
-    "welcome_message":"🌟 مرحباً بك في بوت المانجا 🌟\n\n📖 اختر من الأزرار أدناه:",
+    "welcome_message":"✦ MANGA VIRUS ✦\n\nأهلاً بك في عالم المانجا والمانهوا.\nاكتشف أعمالك المفضلة، تابع أحدث الفصول، وحمّل قراءتك بصيغة PDF.",
     "bdf_image":None,"welcome_image":None,"favorites_image":None,"results_image":None,"sources_image":None,
     "force_sub_channels":[],"force_sub_message":"⚠️ يجب الاشتراك في القنوات أولاً\n\nاشترك ثم اضغط تحقق ✅",
     "force_sub_image":None,"force_sub_buttons":{},
@@ -1851,7 +1851,7 @@ def set_user_language(uid, language):
 def language_keyboard():
     return InlineKeyboardMarkup([[InlineKeyboardButton("🇬🇧 English", callback_data="language_en"), InlineKeyboardButton("🇮🇶 العربية", callback_data="language_ar")]])
 def language_prompt_text():
-    return "🌐 اختر لغة البوت / Choose Bot Language"
+    return "✦ MANGA VIRUS ✦\n\n🌐 اختر لغة تجربتك / Choose your language"
 def get_users_count(): return _conn().execute("SELECT COUNT(*) FROM users").fetchone()[0]
 def get_all_user_ids(): return [r["uid"] for r in _conn().execute("SELECT uid FROM users").fetchall()]
 def get_user_downloads(uid):
@@ -2819,30 +2819,28 @@ async def build_main_keyboard(uid):
     lang=get_user_language(uid) or "ar"
     if lang == "en":
         rows = [
-            [InlineKeyboardButton("🔎 Search Manga", callback_data="main_search")],
-            [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🔥 Latest Manga", callback_data="latest_manga_list")],
-            [InlineKeyboardButton("🏷️ Categories", callback_data="main_categories"), InlineKeyboardButton("❓ Help", callback_data="help_full")],
-            [InlineKeyboardButton("⭐ My Favorites", callback_data="fav_list")],
-            [InlineKeyboardButton("📩 Submit a Complaint", callback_data="complaint_start")],
-            [InlineKeyboardButton("🌐", callback_data="change_language")],
+            [InlineKeyboardButton("🔍 Explore & Search", callback_data="main_search")],
+            [InlineKeyboardButton("🔥 Latest Releases", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ My Library", callback_data="fav_list")],
+            [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🏷️ Categories", callback_data="main_categories")],
+            [InlineKeyboardButton("💬 Help Center", callback_data="help_full"), InlineKeyboardButton("📩 Contact Support", callback_data="complaint_start")],
+            [InlineKeyboardButton("🌐 Language", callback_data="change_language")],
         ]
         if settings.get("app_message_link"):
-            rows.append([InlineKeyboardButton("📲 Bot App", callback_data="send_app_message")])
+            rows.append([InlineKeyboardButton("📲 Manga Virus App", callback_data="send_app_message")])
         if settings.get("tutorial_video_url"):
-            rows.append([InlineKeyboardButton("🎬 Tutorial Video", url=settings["tutorial_video_url"])])
+            rows.append([InlineKeyboardButton("🎬 Quick Guide", url=settings["tutorial_video_url"])])
     else:
         rows = [
-            [InlineKeyboardButton("🔎 اكتب اسم المانجا", callback_data="main_search")],
-            [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🔥 أحدث المانجا", callback_data="latest_manga_list")],
-            [InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories"), InlineKeyboardButton("❓ مساعدة", callback_data="help_full")],
-            [InlineKeyboardButton("⭐ مفضلاتي", callback_data="fav_list")],
-            [InlineKeyboardButton("📩 تقديم شكوى", callback_data="complaint_start")],
-            [InlineKeyboardButton("🌐", callback_data="change_language")],
+            [InlineKeyboardButton("🔍 استكشف وابحث عن مانجا", callback_data="main_search")],
+            [InlineKeyboardButton("🔥 أحدث الإصدارات", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ مكتبتي", callback_data="fav_list")],
+            [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories")],
+            [InlineKeyboardButton("💬 مركز المساعدة", callback_data="help_full"), InlineKeyboardButton("📩 تواصل معنا", callback_data="complaint_start")],
+            [InlineKeyboardButton("🌐 اللغة", callback_data="change_language")],
         ]
         if settings.get("app_message_link"):
-            rows.append([InlineKeyboardButton("📲 تطبيق بوت", callback_data="send_app_message")])
+            rows.append([InlineKeyboardButton("📲 تطبيق Manga Virus", callback_data="send_app_message")])
         if settings.get("tutorial_video_url"):
-            rows.append([InlineKeyboardButton("🎬 آخر فيديو تعليمي", url=settings["tutorial_video_url"])])
+            rows.append([InlineKeyboardButton("🎬 دليل الاستخدام", url=settings["tutorial_video_url"])])
     return InlineKeyboardMarkup(rows)
 
 def _account_keyboard(uid=None):
@@ -3055,19 +3053,18 @@ def get_admin_panel_kb():
     status = "🔓 إيقاف الصيانة" if settings.get("maintenance_mode") else "🔒 وضع الصيانة"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 الإحصائيات والبث",callback_data="sec_broadcast_stats")],
-        [InlineKeyboardButton("🖼️ الصور",callback_data="admin_images_section"), InlineKeyboardButton("📝 الرسائل",callback_data="admin_messages_section")],
-        [InlineKeyboardButton("📄 الأوصاف",callback_data="admin_captions_section"), InlineKeyboardButton("👑 VIP",callback_data="admin_vip_section")],
-        [InlineKeyboardButton("💾 النسخ",callback_data="admin_backup_section"), InlineKeyboardButton("🤖 البوتات",callback_data="admin_bots_section")],
-        [InlineKeyboardButton("⚙️ التحميل",callback_data="admin_download_settings")],
-        [InlineKeyboardButton("🔗 روابط أزرار المستخدمين",callback_data="admin_links_section")],
-        [InlineKeyboardButton("👮 الأدمنز",callback_data="admin_manage_admins"), InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
-        [InlineKeyboardButton("🎉 الهدايا",callback_data="admin_gifts_section"), InlineKeyboardButton("🔗 روابط الهدايا",callback_data="admin_gift_links")],
-        [InlineKeyboardButton("♻️ تصفير الفصول",callback_data="admin_reset_section")],
-        [InlineKeyboardButton("🧩 هدية دمج",callback_data="admin_merge_gifts")],
-        [InlineKeyboardButton("🧮 عدادات الدمج",callback_data="admin_merge_counters")],
+        [InlineKeyboardButton("🎨 تخصيص الواجهة",callback_data="admin_images_section"), InlineKeyboardButton("💬 الرسائل",callback_data="admin_messages_section")],
+        [InlineKeyboardButton("📝 الأوصاف",callback_data="admin_captions_section"), InlineKeyboardButton("👑 عضويات VIP",callback_data="admin_vip_section")],
+        [InlineKeyboardButton("💾 النسخ الاحتياطي",callback_data="admin_backup_section"), InlineKeyboardButton("🤖 إدارة البوتات",callback_data="admin_bots_section")],
+        [InlineKeyboardButton("⚙️ إعدادات التحميل",callback_data="admin_download_settings")],
+        [InlineKeyboardButton("🔗 روابط المستخدمين",callback_data="admin_links_section")],
+        [InlineKeyboardButton("👮 إدارة المشرفين",callback_data="admin_manage_admins"), InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
+        [InlineKeyboardButton("🎉 إدارة الهدايا",callback_data="admin_gifts_section"), InlineKeyboardButton("🔗 روابط الهدايا",callback_data="admin_gift_links")],
+        [InlineKeyboardButton("♻️ تصفير الأرصدة",callback_data="admin_reset_section")],
+        [InlineKeyboardButton("🧩 هدايا الدمج",callback_data="admin_merge_gifts"), InlineKeyboardButton("🧮 عدادات الدمج",callback_data="admin_merge_counters")],
         [InlineKeyboardButton("🚫 الحظر",callback_data="admin_ban_section"), InlineKeyboardButton("📢 الاشتراك الإجباري",callback_data="admin_forcesub_section")],
         [InlineKeyboardButton(status, callback_data="admin_toggle_maintenance")],
-        [InlineKeyboardButton("❌ إغلاق اللوحة",callback_data="close_list")]])
+        [InlineKeyboardButton("✦ إغلاق لوحة التحكم",callback_data="close_list")]])
 
 # ============ Handlers ============
 async def _start_cmd_impl(client,message):
@@ -3204,7 +3201,7 @@ async def admin_panel(client,message):
             [InlineKeyboardButton("🎁 هدية للجميع",callback_data="admin_gift_all"), InlineKeyboardButton("🎯 لفرد",callback_data="admin_gift_one")],
             [InlineKeyboardButton("❌ إغلاق",callback_data="close_list")]])
         await message.reply_text("🛠️ لوحة الأدمن",reply_markup=kb); return
-    await message.reply_text("🛠️ لوحة التحكم\n\n👇 اختر:", reply_markup=get_admin_panel_kb())
+    await message.reply_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nمرحباً بك في مركز إدارة البوت.\nاختر القسم الذي تريد إدارته:", reply_markup=get_admin_panel_kb())
 
 # ============ Unified Callback ============
 @app.on_callback_query()
@@ -3963,7 +3960,7 @@ async def unified_callback(client,callback):
         if data == "admin_toggle_maintenance":
             current = settings.get("maintenance_mode", False); settings["maintenance_mode"] = not current; save_settings()
             await callback.answer("🔒" if not current else "🔓", show_alert=True)
-            try: await msg.edit_text("🛠️ لوحة التحكم الرئيسية", reply_markup=get_admin_panel_kb())
+            try: await msg.edit_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nاختر القسم المطلوب:", reply_markup=get_admin_panel_kb())
             except: pass
             return
         if data=="admin_links_section":
@@ -4155,7 +4152,7 @@ async def unified_callback(client,callback):
         if data=="admin_panel_back":
             try: await msg.delete()
             except: pass
-            await msg.reply_text("🛠️ لوحة التحكم الرئيسية",reply_markup=get_admin_panel_kb())
+            await msg.reply_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nاختر القسم المطلوب:",reply_markup=get_admin_panel_kb())
             await callback.answer("🔙"); return
         if data=="sec_broadcast_stats":
             await msg.edit_text(
