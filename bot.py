@@ -2922,13 +2922,8 @@ async def _show_vip_details(client,msg,uid):
         await msg.reply_text(translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), reply_markup=kb)
     else: await msg.reply_text(translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), reply_markup=kb)
 
-async def _show_daily_timer(client,msg,uid):
+def _daily_timer_text(uid):
     en = get_user_language(uid) == "en"
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid):
-        await msg.reply_text(translate_ui_text(uid, "👑 عضوية VIP\n\n♾️ لا توجد حدود يومية أو انتظار لتجديد الرصيد.\n✨ استمتع بجميع المزايا بلا قيود."),reply_markup=kb)
-        return
-
     rec=get_daily_usage(uid)
     mbase=get_merge_base(uid)
     mbonus=int(rec.get("merge_bonus",0))
@@ -2945,17 +2940,44 @@ async def _show_daily_timer(client,msg,uid):
     interval=max(1,int(settings.get("daily_reward_interval",86400)//3600))
     unit="hours" if en else "ساعة"
     message=(
-        f"⏰ مركز تجديد الرصيد\n"
-        f"━━━━━━━━━━━━━━\n\n"
-        f"🧩 رصيد دمج الفصول\n"
-        f"├ 💎 الرصيد المتاح: {mrem}\n"
-        f"├ 📍 الحالة: {status}\n"
-        f"└ 🕒 موعد التجديد: {merge_timer}\n\n"
-        f"🔄 دورة التجديد\n"
-        f"└ كل {interval} {unit}\n\n"
-        f"✨ تابع الوقت هنا لمعرفة موعد عودة رصيد الدمج."
+        f"⏰ مركز تجديد الرصيد\\n"
+        f"━━━━━━━━━━━━━━\\n\\n"
+        f"🧩 رصيد دمج الفصول\\n"
+        f"├ 💎 الرصيد المتاح: {mrem}\\n"
+        f"├ 📍 الحالة: {status}\\n"
+        f"└ 🕒 موعد التجديد: {merge_timer}\\n\\n"
+        f"🔄 دورة التجديد\\n"
+        f"└ كل {interval} {unit}\\n\\n"
+        f"✨ يتم تحديث العد التنازلي تلقائياً كل 30 ثانية."
     )
-    await msg.reply_text(translate_ui_text(uid,message),reply_markup=kb)
+    return translate_ui_text(uid,message)
+
+
+async def _live_daily_timer(message,uid):
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await message.edit_text(_daily_timer_text(uid),reply_markup=kb)
+        except Exception:
+            # The user may have closed or deleted the timer message.
+            return
+        rec=get_daily_usage(uid)
+        if rec.get("merge_reset_at",0)<=time.time():
+            return
+
+
+async def _show_daily_timer(client,msg,uid):
+    en = get_user_language(uid) == "en"
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
+    if is_vip(uid):
+        await msg.reply_text(translate_ui_text(uid, "👑 عضوية VIP\\n\\n♾️ لا توجد حدود يومية أو انتظار لتجديد الرصيد.\\n✨ استمتع بجميع المزايا بلا قيود."),reply_markup=kb)
+        return
+
+    sent=await msg.reply_text(_daily_timer_text(uid),reply_markup=kb)
+    rec=get_daily_usage(uid)
+    if rec.get("merge_reset_at",0)>time.time():
+        asyncio.create_task(_live_daily_timer(sent,uid))
 
 def create_backup_with_custom_token(tk,bn):
     ts=datetime.now().strftime("%Y%m%d_%H%M%S"); safe=re.sub(r'[^A-Za-z0-9_-]','_',bn)[:30]
