@@ -2882,21 +2882,21 @@ def _chapters_balance_content(uid):
     merge_note=""; forced_note=""
     if rec.get("merge_reset_at", 0) > now:
         h,m,s=get_time_until_reset(uid, "merge")
-        merge_note=f"\\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
+        merge_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
     if rec.get("reset_expires", 0) > now:
         h,m,s=get_time_until_reset(uid, "forced")
-        forced_note=f"\\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
+        forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
     en=get_user_language(uid)=="en"
     if mrem>0:
-        balance_note="\\n\\n✅ حسابك لا يزال فيه رصيد." if not en else "\\n\\n✅ Your account still has balance."
+        balance_note="\n\n✅ حسابك لا يزال فيه رصيد." if not en else "\n\n✅ Your account still has balance."
     else:
-        balance_note="\\n\\n⚠️ رصيد الدمج انتهى." if not en else "\\n\\n⚠️ Your merge balance is empty."
+        balance_note="\n\n⚠️ رصيد الدمج انتهى." if not en else "\n\n⚠️ Your merge balance is empty."
     balance_text=(
-        f"📊 رصيدي\\n\\n"
-        f"📖 التحميل الفردي: مجاني\\n\\n"
-        f"🧩 رصيد الدمج\\n"
-        f"الإجمالي: {mtotal:,}\\n"
-        f"المستخدم: {mused:,}\\n"
+        f"📊 رصيدي\n\n"
+        f"📖 التحميل الفردي: مجاني\n\n"
+        f"🧩 رصيد الدمج\n"
+        f"الإجمالي: {mtotal:,}\n"
+        f"المستخدم: {mused:,}\n"
         f"المتبقي: {mrem:,}"
         f"{balance_note}{merge_note}{forced_note}"
     )
@@ -2910,7 +2910,7 @@ async def _show_chapters_balance(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
     if is_vip(uid):
         info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
-        await msg.reply_text(translate_ui_text(uid,f"📊 رصيد الفصول\\n\\n👑 أنت VIP!\\n\\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\\n⏳ {days} يوم\\n\\n✨ تحميل غير محدود"), reply_markup=kb)
+        await msg.reply_text(translate_ui_text(uid,f"📊 رصيد الفصول\n\n👑 أنت VIP!\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n\n✨ تحميل غير محدود"), reply_markup=kb)
         return
     balance_text,timer_active=_chapters_balance_content(uid)
     sent=await msg.reply_text(balance_text,reply_markup=kb)
