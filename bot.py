@@ -2947,12 +2947,100 @@ async def _show_vip_upgrade(client,msg,uid):
 
 async def _show_vip_details(client,msg,uid):
     en = get_user_language(uid) == "en"
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid):
-        info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
-        exp=time.strftime("%Y-%m-%d %H:%M",time.localtime(info["expires"]))
-        await msg.reply_text(translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), reply_markup=kb)
-    else: await msg.reply_text(translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), reply_markup=kb)
+    active = is_vip(uid)
+    if en:
+        if active:
+            info=get_vip_info(uid)
+            days=max(0,int((info["expires"]-time.time())//86400))
+            exp=time.strftime("%Y-%m-%d %H:%M",time.localtime(info["expires"]))
+            body=(
+                "💎 MANGA VIRUS | VIP MEMBERSHIP\\n"
+                "━━━━━━━━━━━━━━━━━━\\n\\n"
+                "👑 YOUR PREMIUM EXPERIENCE IS ACTIVE\\n\\n"
+                "You are enjoying VIP privileges. Here is your membership summary:\\n\\n"
+                f"🏷️ Plan: {VIP_PLAN_NAMES.get(info['plan'],'VIP')}\\n"
+                f"⏳ Remaining: {days} day(s)\\n"
+                f"📅 Expires: {exp}\\n\\n"
+                "✨ YOUR VIP BENEFITS\\n"
+                "♾️ Unlimited individual chapter downloads\\n"
+                "🧩 Unlimited merge balance\\n"
+                "⭐ Save manga to your personal favorites library\\n"
+                "🔔 Receive alerts when new chapters are detected for saved manga\\n\\n"
+                "Thank you for supporting Manga Virus. Enjoy your reading!"
+            )
+        else:
+            body=(
+                "💎 MANGA VIRUS | VIP MEMBERSHIP\\n"
+                "━━━━━━━━━━━━━━━━━━\\n\\n"
+                "🌟 MORE FREEDOM. MORE READING. NO DAILY LIMITS.\\n\\n"
+                "VIP is the premium membership designed for readers who want to enjoy their favorite manga and manhwa without the usual chapter-balance restrictions.\\n\\n"
+                "✨ EXCLUSIVE VIP BENEFITS\\n\\n"
+                "♾️ UNLIMITED INDIVIDUAL DOWNLOADS\\n"
+                "Download individual chapters without consuming your daily chapter balance.\\n\\n"
+                "🧩 UNLIMITED CHAPTER MERGING\\n"
+                "Enjoy merge balance without the regular daily quota. Select the chapters you want and receive them in one combined PDF, subject to the bot's technical per-file limit.\\n\\n"
+                "⭐ PERSONAL FAVORITES LIBRARY\\n"
+                "Save your favorite manga and manhwa so you can find them again easily.\\n\\n"
+                "🔔 NEW CHAPTER NOTIFICATIONS\\n"
+                "Enable alerts for saved titles and get notified when the bot detects a new chapter.\\n\\n"
+                "👑 MEMBERSHIP OPTIONS\\n"
+                "📅 Weekly — 7 days\\n"
+                "🗓️ Monthly — 30 days\\n"
+                "🏆 Yearly — 365 days\\n\\n"
+                "💬 HOW TO SUBSCRIBE\\n"
+                "Tap «Upgrade to VIP» and contact the administration to ask about availability and subscription details. Prices and payment arrangements are confirmed by the admin.\\n\\n"
+                "🚀 Make every reading session more comfortable with Manga Virus VIP."
+            )
+    else:
+        if active:
+            info=get_vip_info(uid)
+            days=max(0,int((info["expires"]-time.time())//86400))
+            exp=time.strftime("%Y-%m-%d %H:%M",time.localtime(info["expires"]))
+            body=(
+                "💎 MANGA VIRUS | عضوية VIP\\n"
+                "━━━━━━━━━━━━━━━━━━\\n\\n"
+                "👑 اشتراكك المميز فعّال الآن\\n\\n"
+                "أنت تستمتع حالياً بمزايا VIP. إليك ملخص اشتراكك:\\n\\n"
+                f"🏷️ الباقة: {VIP_PLAN_NAMES.get(info['plan'],'VIP')}\\n"
+                f"⏳ المتبقي: {days} يوم\\n"
+                f"📅 تاريخ الانتهاء: {exp}\\n\\n"
+                "✨ مزايا عضويتك\\n"
+                "♾️ تحميل الفصول الفردية بلا حدود يومية\\n"
+                "🧩 رصيد دمج غير محدود\\n"
+                "⭐ حفظ المانجا والمانهوا في مكتبتك الخاصة\\n"
+                "🔔 تنبيهات عند اكتشاف فصول جديدة للأعمال المحفوظة\\n\\n"
+                "شكراً لدعمك Manga Virus. نتمنى لك قراءة ممتعة!"
+            )
+        else:
+            body=(
+                "💎 MANGA VIRUS | عضوية VIP\\n"
+                "━━━━━━━━━━━━━━━━━━\\n\\n"
+                "🌟 حرية أكبر… قراءة أكثر… دون حدود يومية!\\n\\n"
+                "عضوية VIP صُممت للقارئ الذي يريد الاستمتاع بالمانجا والمانهوا براحة أكبر، دون التقيد بقيود رصيد الفصول اليومية المعتادة.\\n\\n"
+                "✨ ماذا تحصل عليه مع VIP؟\\n\\n"
+                "♾️ تحميل فردي بلا حدود\\n"
+                "حمّل الفصول الفردية دون استهلاك رصيد التحميل اليومي. اقرأ وقتما تريد، دون انتظار تجديد الرصيد.\\n\\n"
+                "🧩 دمج الفصول دون حد يومي\\n"
+                "استمتع برصيد دمج غير محدود بدلاً من الحصة اليومية العادية، واجمع الفصول التي تختارها في ملف PDF واحد، مع بقاء الحد التقني لعدد الفصول داخل الملف الواحد.\\n\\n"
+                "⭐ مكتبتك الخاصة للمفضلة\\n"
+                "احفظ أعمالك المفضلة وارجع إليها بسهولة من قسم مكتبتي، بدلاً من البحث عنها في كل مرة.\\n\\n"
+                "🔔 تنبيهات الفصول الجديدة\\n"
+                "فعّل إشعارات الأعمال المحفوظة ليصلك تنبيه عندما يكتشف البوت صدور فصل جديد.\\n\\n"
+                "👑 اختر مدة العضوية\\n"
+                "📅 اشتراك أسبوعي — 7 أيام\\n"
+                "🗓️ اشتراك شهري — 30 يوماً\\n"
+                "🏆 اشتراك سنوي — 365 يوماً\\n\\n"
+                "💬 كيف تشترك؟\\n"
+                "اضغط زر «ترقية VIP» للتواصل مع الإدارة والاستفسار عن التوفر وتفاصيل الاشتراك. يتم تأكيد السعر وطريقة الدفع من الإدارة.\\n\\n"
+                "🚀 ارتقِ بتجربتك، واجعل قراءتك أكثر راحة مع Manga Virus VIP."
+            )
+    rows=[]
+    if not active:
+        rows.append([InlineKeyboardButton("👑 Upgrade to VIP" if en else "👑 ترقية VIP",callback_data="acc_upgrade")])
+    else:
+        rows.append([InlineKeyboardButton("💬 Contact admin" if en else "💬 التواصل مع الإدارة",callback_data="acc_upgrade")])
+    rows.append([InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")])
+    await msg.reply_text(translate_ui_text(uid,body),reply_markup=InlineKeyboardMarkup(rows))
 
 def _daily_timer_label(uid):
     en=get_user_language(uid)=="en"
