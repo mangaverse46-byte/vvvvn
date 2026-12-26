@@ -2868,6 +2868,10 @@ async def _show_my_account(client,msg,uid,edit=False):
         except: pass
         await msg.reply_text(text,reply_markup=_account_keyboard(uid))
 
+# Keep strong references to live countdown tasks; asyncio only keeps weak references.
+_balance_timer_tasks = set()
+
+
 async def _show_chapters_balance(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
     if is_vip(uid):
@@ -2906,7 +2910,9 @@ async def _show_chapters_balance(client,msg,uid):
         translate_ui_text(uid, balance_text),
         reply_markup=kb)
     if mrem<=0 and rec.get("merge_reset_at",0)>time.time():
-        asyncio.create_task(_live_balance_timer(sent,uid))
+        task=asyncio.create_task(_live_balance_timer(sent,uid))
+        _balance_timer_tasks.add(task)
+        task.add_done_callback(_balance_timer_tasks.discard)
 
 async def _show_share_link(client,msg,uid):
     link=get_referral_link(uid)
