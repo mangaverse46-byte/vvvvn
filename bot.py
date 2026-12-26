@@ -4475,22 +4475,38 @@ async def unified_callback(client,callback):
         if not q: await callback.answer("⚠️",show_alert=True); await safe_edit(msg,"/search"); return
         await callback.answer("⏳"); await safe_edit(msg,f"🔍 {q}")
         res=[]
+        source_error = False
         try:
             api=await asyncio.to_thread(get_source,src)
             res=await asyncio.to_thread(api.search,q)
-        except Exception:
-            # Keep internal API/provider errors out of the user-facing bot message.
-            await client.send_message(
-                cid,
-                translate_ui_text(uid, "❌ هذا المصدر غير متاح حالياً. جرّب مصدراً آخر أو أعد المحاولة لاحقاً."),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 بحث جديد", callback_data="main_search")]])
-            )
-            return
-        if not res:
+        except Exception as exc:
+            source_error = True
+            print(f"Source search failed for {src}: {exc}", flush=True)
+
+        if source_error or not res:
+            try:
+                sources = await asyncio.to_thread(get_sources, True)
+            except Exception:
+                sources = []
+            rows = []
+            source_styles = ("primary", "success", "danger")
+            for index, source in enumerate(sources):
+                sid = str(source.get("id") or "")
+                if not sid:
+                    continue
+                label = f"📚 {source.get('name') or sid}"[:60]
+                rows.append([InlineKeyboardButton(label, callback_data=f"src_{source_code(sid)}", style=source_styles[index % len(source_styles)])])
+            rows.append([InlineKeyboardButton("🌐 بحث في جميع المصادر" if get_user_language(uid)=="ar" else "🌐 Search all sources", callback_data="src_all", style="success")])
+            rows.append([InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)=="ar" else "❌ Close", callback_data="close_list")])
+            notice = ("❌ لا توجد نتائج في هذا المصدر." if not source_error else "⚠️ هذا المصدر غير متاح حالياً.")
+            if get_user_language(uid) == "en":
+                notice = ("❌ No results in this source." if not source_error else "⚠️ This source is currently unavailable.")
+            notice += f"\\n🔎 {q}\\n\\n" + ("اختر مصدراً آخر:" if get_user_language(uid)=="ar" else "Choose another source:")
             try: await msg.delete()
             except: pass
-            await client.send_message(cid, translate_ui_text(uid,f"❌ لا نتائج أو المصدر غير متاح\n{q}"),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 New search" if get_user_language(uid)=="en" else "🔍 بحث جديد",callback_data="main_search")],[InlineKeyboardButton("❌ إغلاق",callback_data="close_list")]])); return
+            await send_message_with_image(client, cid, notice, "sources_image", InlineKeyboardMarkup(rows))
+            return
+
         user_data[uid]["search_results"]=res; user_data[uid]["source"]=src
         kb=[]
         for i,item in enumerate(res):
@@ -4499,7 +4515,7 @@ async def unified_callback(client,callback):
         kb.append([InlineKeyboardButton("🔍 New search" if get_user_language(uid)=="en" else "🔍 بحث جديد",callback_data="main_search"), InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")])
         try: await msg.delete()
         except: pass
-        await send_message_with_image(client,cid,translate_ui_text(uid,f"✦ نتائج البحث ✦\n\n🔎 البحث: {q}\n📚 عدد النتائج: {len(res)}"),"results_image",InlineKeyboardMarkup(kb)); return
+        await send_message_with_image(client,cid,translate_ui_text(uid,f"✦ نتائج البحث ✦\\n\\n🔎 البحث: {q}\\n📚 عدد النتائج: {len(res)}"),"results_image",InlineKeyboardMarkup(kb)); return
 
     # ============ ADMIN ============
     if is_admin_any(uid):
