@@ -3288,11 +3288,86 @@ async def unified_callback(client,callback):
         try: await msg.delete()
         except: pass
         await callback.answer("❌"); return
-    if data in ("help_full","help"):
-        await callback.answer("❓")
-        await msg.reply_text(
-            translate_ui_text(uid, f"❓ مساعدة\n\n🔍 /search الاسم\n📚 4 مصادر\n\n📖 فردي: {settings.get('daily_reward_amount',100)}\n🧩 دمج: {settings.get('merge_daily_limit',50)}\n📎 حد الملف: {PDF_MAX_CHAPTERS}\n🔗 إحالة: فردي +{settings.get('referral_bonus_single',50)} / دمج +{settings.get('referral_bonus_merge',20)}\n👑 VIP: بلا حدود"),
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])); return
+    if data in ("help_full", "help", "help_home") or data.startswith("help_topic_"):
+        is_en = get_user_language(uid) == "en"
+        topics = {
+            "search": (
+                ("🔎 Search for manga", "🔎 البحث عن مانجا"),
+                ("1. Tap Search / Explore from the main menu.\n2. Choose a source.\n3. Type the manga or manhwa name.\n4. Browse the results and tap the title you want.\n5. Open its details to see the synopsis and chapters.\n\nTip: Try the English or original title if no results appear.",
+                 "1. اضغط «بحث / استكشاف» من القائمة الرئيسية.\n2. اختر مصدر المانجا.\n3. اكتب اسم المانجا أو المانهوا.\n4. تصفّح النتائج واضغط على العنوان المطلوب.\n5. افتح التفاصيل لمشاهدة القصة والفصول.\n\nنصيحة: إذا لم تظهر نتائج، جرّب الاسم الإنجليزي أو الاسم الأصلي.")
+            ),
+            "details": (
+                ("📖 Manga details", "📖 تفاصيل المانجا"),
+                ("The details page shows the cover, title, story, categories and available chapters. Read the information, then choose a chapter or use the available reading/download actions.",
+                 "تعرض صفحة التفاصيل غلاف المانجا واسمها والقصة والتصنيفات والفصول المتوفرة. اقرأ المعلومات، ثم اختر الفصل الذي تريده أو استخدم أزرار القراءة والتحميل المتاحة.")
+            ),
+            "download": (
+                ("📥 Download one chapter", "📥 تحميل فصل واحد"),
+                ("1. Open the manga details.\n2. Find the chapter in the chapter list.\n3. Tap the chapter/download action.\n4. Wait while the pages are collected and the PDF is prepared.\n5. Open the PDF file sent by the bot.\n\nIf it fails, try again later or choose another source when available.",
+                 "1. افتح تفاصيل المانجا.\n2. ابحث عن الفصل داخل قائمة الفصول.\n3. اضغط زر الفصل أو التحميل.\n4. انتظر حتى يجمع البوت الصور ويجهّز ملف PDF.\n5. افتح ملف PDF الذي يرسله البوت.\n\nإذا فشل التحميل، أعد المحاولة لاحقاً أو اختر مصدراً آخر إذا كان متاحاً.")
+            ),
+            "merge": (
+                ("🧩 Merge chapters", "🧩 دمج الفصول"),
+                ("1. Open the manga and enter chapter selection / merge.\n2. Select the chapters you need using the selection buttons.\n3. Review your selection.\n4. Confirm the merge.\n5. Wait for the combined PDF to arrive.\n\nChoose a reasonable range; large merges take longer.",
+                 "1. افتح المانجا ثم ادخل إلى اختيار الفصول أو الدمج.\n2. حدّد الفصول المطلوبة من أزرار الاختيار.\n3. راجع الفصول التي اخترتها.\n4. اضغط تأكيد الدمج.\n5. انتظر وصول ملف PDF الموحّد.\n\nاختر عدداً مناسباً من الفصول؛ الدمج الكبير يحتاج وقتاً أطول.")
+            ),
+            "favorites": (
+                ("⭐ My library & favorites", "⭐ مكتبتي والمفضلة"),
+                ("Save a manga to your favorites from its details page. Open My Library / Favorites from the main menu to find saved titles later. If a feature is marked VIP, you need an active VIP subscription to use it.",
+                 "أضف المانجا إلى المفضلة من صفحة تفاصيلها. بعد ذلك افتح «مكتبتي / المفضلة» من القائمة الرئيسية للعثور على العناوين المحفوظة. إذا كانت الميزة مخصصة لـ VIP فستحتاج إلى اشتراك VIP فعال.")
+            ),
+            "notifications": (
+                ("🔔 New chapter alerts", "🔔 تنبيهات الفصول"),
+                ("When chapter notifications are available for your account, enable them for a saved manga. The bot checks for new chapters and sends a message when it detects an update. Notification availability may depend on VIP status.",
+                 "عندما تكون تنبيهات الفصول متاحة لحسابك، فعّل التنبيه للمانجا المحفوظة. يتحقق البوت من الفصول الجديدة ويرسل لك رسالة عند اكتشاف تحديث. قد تعتمد إتاحة التنبيهات على حالة VIP.")
+            ),
+            "account": (
+                ("👤 My account", "👤 حسابي"),
+                ("Open My Account to view your account information, available chapter balance, VIP status and other account options. Use the refresh button if you want to reload the displayed information.",
+                 "افتح «حسابي» لمشاهدة معلومات حسابك ورصيد الفصول وحالة VIP وبقية خيارات الحساب. استخدم زر التحديث لإعادة تحميل المعلومات المعروضة.")
+            ),
+            "language": (
+                ("🌐 Language", "🌐 اللغة"),
+                ("Tap Language in the main menu, then choose Arabic or English. The bot will display supported menus and messages in the selected language.",
+                 "اضغط «اللغة» في القائمة الرئيسية، ثم اختر العربية أو English. سيعرض البوت القوائم والرسائل المدعومة باللغة التي اخترتها.")
+            ),
+            "support": (
+                ("🆘 Contact support", "🆘 التواصل مع الدعم"),
+                ("Open Contact Us / Support, write your problem clearly, then send it. Include the manga name, source and chapter if the issue is about a download. Do not send your Telegram password or login codes.",
+                 "افتح «تواصل معنا»، واكتب المشكلة بوضوح ثم أرسلها. إذا كانت المشكلة في التحميل، اذكر اسم المانجا والمصدر ورقم الفصل. لا ترسل كلمة مرور تيليجرام أو رموز تسجيل الدخول.")
+            ),
+            "referral": (
+                ("🔗 Invite friends", "🔗 دعوة الأصدقاء"),
+                ("Open the account or sharing section and copy your personal invitation link. Send it to your friends. If the referral program is active, eligible invitations may grant the displayed chapter bonus.",
+                 "افتح قسم الحساب أو المشاركة وانسخ رابط الدعوة الخاص بك، ثم أرسله إلى أصدقائك. إذا كان نظام الإحالات مفعّلاً، فقد تحصل على مكافأة الفصول الموضحة عند استيفاء شروط الدعوة.")
+            ),
+        }
+        if data.startswith("help_topic_"):
+            key = data[len("help_topic_"):]
+            if key not in topics:
+                await callback.answer("Not found", show_alert=True); return
+            title, body = topics[key]
+            text = (title[0] + "\n\n" + body[0]) if is_en else (title[1] + "\n\n" + body[1])
+            keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton("⬅️ Help topics" if is_en else "⬅️ أقسام المساعدة", callback_data="help_home")],
+                [InlineKeyboardButton("❌ Close" if is_en else "❌ إغلاق", callback_data="close_list")]
+            ])
+        else:
+            await callback.answer("❓")
+            text = ("📘 MANGA VIRUS | HELP CENTER\n\nChoose a topic to see a simple step-by-step guide."
+                    if is_en else "📘 MANGA VIRUS | مركز المساعدة\n\nاختر الموضوع الذي تريد تعلّمه، وستظهر لك طريقة الاستخدام خطوة بخطوة.")
+            keys = ["search", "details", "download", "merge", "favorites", "notifications", "account", "language", "support", "referral"]
+            rows = []
+            for i in range(0, len(keys), 2):
+                row = []
+                for key in keys[i:i+2]:
+                    label = topics[key][0][0 if is_en else 1]
+                    row.append(InlineKeyboardButton(label, callback_data="help_topic_" + key))
+                rows.append(row)
+            rows.append([InlineKeyboardButton("❌ Close" if is_en else "❌ إغلاق", callback_data="close_list")])
+            keyboard = InlineKeyboardMarkup(rows)
+        await msg.reply_text(text, reply_markup=keyboard, disable_web_page_preview=True)
+        return
     if data=="main_search":
         await callback.answer("🔍")
         user_data.setdefault(uid, {})["awaiting_search_query"] = True
