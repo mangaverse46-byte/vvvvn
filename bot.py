@@ -2889,10 +2889,11 @@ async def _show_chapters_balance(client,msg,uid):
 
 async def _show_share_link(client,msg,uid):
     link=get_referral_link(uid)
-    text=translate_ui_text(uid, (f"🔗 مشاركة البوت\n\nاحصل على مكافآت لكل صديق:\n\n"
-          f"📖 فردي: +{settings.get('referral_bonus_single',50)}\n"
-          f"🧩 دمج: +{settings.get('referral_bonus_merge',20)}\n\n"
-          f"رابطك:\n{link}"))
+    text=translate_ui_text(uid, (f"🔗 مشاركة البوت\n\n"
+          f"🎁 ادعُ أصدقاءك واحصل على مكافأة عن كل صديق ينضم عبر رابطك:\n\n"
+          f"🧩 مكافأة دمج الفصول: +{settings.get('referral_bonus_merge',20)}\n\n"
+          f"📌 المكافأة مخصصة لدمج الفصول فقط.\n\n"
+          f"🔗 رابط الدعوة الخاص بك:\n{link}"))
     kb=InlineKeyboardMarkup([
         [InlineKeyboardButton("📤 Share" if get_user_language(uid)=="en" else "📤 مشاركة",url=f"https://t.me/share/url?url={quote(link)}&text={quote('🎁 Try this bot!' if get_user_language(uid)=='en' else '🎁 جرب هذا البوت!')}")],
         [InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
@@ -3140,9 +3141,9 @@ async def _try_reward_referral(client,new_uid):
     po=user_data.get(new_uid,{}).get("pending_referral_owner")
     if not po: return
     if not mark_rewarded(po,new_uid): return
-    add_bonus(po,settings.get("referral_bonus_single",50)); add_merge_bonus(po,settings.get("referral_bonus_merge",20))
+    add_merge_bonus(po,settings.get("referral_bonus_merge",20))
     try:
-        await client.send_message(po,translate_ui_text(po,f"🎉 مبروك!\n\nحصلت على:\n📖 +{settings.get('referral_bonus_single',50)}\n🧩 +{settings.get('referral_bonus_merge',20)}"))
+        await client.send_message(po,translate_ui_text(po,f"🎉 مبروك!\n\nحصلت على مكافأة دمج الفصول:\n🧩 +{settings.get('referral_bonus_merge',20)}"))
     except: pass
     user_data.get(new_uid,{}).pop("pending_referral_owner",None)
 
