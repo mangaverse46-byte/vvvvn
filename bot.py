@@ -2909,7 +2909,7 @@ async def _show_vip_upgrade(client,msg,uid):
     if cu2: rows.append([InlineKeyboardButton("👥 Alternative contact" if en else "👥 تواصل بديل",url=cu2)])
     rows.append([InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")])
     await msg.reply_text(
-        translate_ui_text(uid, f"👑 ترقية VIP\n\n✨ المميزات:\n├ ♾️ تحميل غير محدود\n├ ⭐ المفضلة\n├ 🧩 دمج غير محدود\n└ ⚡ أولوية في الدعم\n\n💰 أسبوعي / شهري / سنوي\n\n💬 تواصل:"),
+        translate_ui_text(uid, f"👑 الارتقاء إلى عضوية VIP\n\n✨ افتح لك تجربة قراءة بلا حدود!\n\nمع عضوية VIP استمتع بمزايا حصرية:\n\n├ ♾️ تحميل الفصول بدون حدود\n├ ⭐ حفظ أعمالك في المفضلة\n├ 🧩 دمج الفصول بدون قيود\n└ ⚡ أولوية في الحصول على الدعم\n\n💎 اختر مدة اشتراكك:\n📅 اشتراك أسبوعي\n🗓️ اشتراك شهري\n👑 اشتراك سنوي\n\n🚀 ارتقِ بتجربتك واستمتع بكل المميزات!\n\n💬 للاشتراك والاستفسار: تواصل مع الإدارة."),
         reply_markup=InlineKeyboardMarkup(rows))
 
 async def _show_vip_details(client,msg,uid):
