@@ -2884,17 +2884,17 @@ async def _show_chapters_balance(client,msg,uid):
         h,m,s=get_time_until_reset(uid, "forced"); forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
     en=get_user_language(uid)=="en"
     if mrem>0:
-        balance_note="\\n\\n✅ حسابك لا يزال فيه رصيد." if not en else "\\n\\n✅ Your account still has balance."
+        balance_note="\n\n✅ حسابك لا يزال فيه رصيد." if not en else "\n\n✅ Your account still has balance."
     else:
-        balance_note="\\n\\n⚠️ رصيد الدمج انتهى." if not en else "\\n\\n⚠️ Your merge balance is empty."
+        balance_note="\n\n⚠️ رصيد الدمج انتهى." if not en else "\n\n⚠️ Your merge balance is empty."
     if mrem<=0:
         kb=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]])
     balance_text=(
-        f"📊 رصيدي\\n\\n"
-        f"📖 التحميل الفردي: مجاني\\n\\n"
-        f"🧩 رصيد الدمج\\n"
-        f"الإجمالي: {mtotal:,}\\n"
-        f"المستخدم: {mused:,}\\n"
+        f"📊 رصيدي\n\n"
+        f"📖 التحميل الفردي: مجاني\n\n"
+        f"🧩 رصيد الدمج\n"
+        f"الإجمالي: {mtotal:,}\n"
+        f"المستخدم: {mused:,}\n"
         f"المتبقي: {mrem:,}"
         f"{balance_note}{forced_note}"
     )
