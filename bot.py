@@ -2783,7 +2783,7 @@ async def _show_manga_by_deeplink(client, cid, uid, src_short, ident):
             "page": 0, "source": src, "create_pdf_func": pdf, "manga_url": manga_url,
             "cover_url": cover_url, "genres": info.get("genres", []), "kind": info.get("kind", "")}
         bio = format_manga_bio((info.get("description") or "")[:300])
-        cap = f"{title}\n\n{bio}\n\n📖 {len(chapters)} فصل"
+        cap = f"✦ MANGA VIRUS | مكتبة الأعمال ✦\n\n📖 {html.escape(title)}\n\n{bio}\n\n📚 عدد الفصول: {len(chapters)}"
         user_data[uid]["base_caption"] = cap
         markup,_,_ = create_chapters_markup(chapters, 0, user_data[uid]["identifier"], src, uid)
         await _send_shared_manga_card(client, cid, info, cap, markup)
@@ -2860,7 +2860,7 @@ async def _show_my_account(client,msg,uid,edit=False):
     try:
         u=await client.get_chat(uid); un=f"@{u.username}" if u.username else "—"
     except: un="—"
-    text=translate_ui_text(uid, (f"👤 حسابي\n\n{type_line}\n\n🆔 المعرّف: {uid}\n📝 اليوزر: {un}\n"
+    text=translate_ui_text(uid, (f"✦ MANGA VIRUS | حسابي ✦\n\n{type_line}\n\n🆔 المعرّف: {uid}\n📝 اليوزر: {un}\n"
           f"📅 مسجل: {joined}\n⬇️ التحميلات: {get_user_downloads(uid)}"))
     if edit: await safe_edit(msg, text, _account_keyboard(uid))
     else:
@@ -3953,7 +3953,7 @@ async def unified_callback(client,callback):
         kb.append([InlineKeyboardButton("🔍 New search" if get_user_language(uid)=="en" else "🔍 بحث جديد",callback_data="main_search"), InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")])
         try: await msg.delete()
         except: pass
-        await send_message_with_image(client,cid,translate_ui_text(uid,f"✅ {len(res)} نتيجة\n{q}"),"results_image",InlineKeyboardMarkup(kb)); return
+        await send_message_with_image(client,cid,translate_ui_text(uid,f"✦ نتائج البحث ✦\n\n🔎 البحث: {q}\n📚 عدد النتائج: {len(res)}"),"results_image",InlineKeyboardMarkup(kb)); return
 
     # ============ ADMIN ============
     if is_admin_any(uid):
