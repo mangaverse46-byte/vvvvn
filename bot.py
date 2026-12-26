@@ -2888,12 +2888,10 @@ async def _show_chapters_balance(client,msg,uid):
         balance_note="\\n\\n✅ حسابك لا يزال فيه رصيد." if not en else "\\n\\n✅ Your account still has balance."
     else:
         balance_note="\\n\\n⚠️ رصيد الدمج انتهى." if not en else "\\n\\n⚠️ Your merge balance is empty."
-    if mrem<=0 and rec.get("merge_reset_at",0)>time.time():
-        h,m,s=get_time_until_reset(uid,"merge")
-        timer_label=f"⏳ {h:02d}:{m:02d}:{s:02d}"
-        kb=InlineKeyboardMarkup([[InlineKeyboardButton(timer_label,callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]])
+    if mrem<=0:
+        kb=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]])
     sent=await msg.reply_text(
-        translate_ui_text(uid, f"📊 رصيدي\\n\\n📖 الفصول المفردة: مجانية بلا نقاط ♾️\\n\\n🧩 رصيد دمج الفصول\\n├ 🎯 {mbase}\\n├ 🎁 {mbonus}\\n├ 📦 {mtotal}\\n├ ✅ {mused}\\n└ 🔋 {mrem}\\n[{mbar}]{balance_note}{merge_note}{forced_note}"),
+        translate_ui_text(uid, f"📊 رصيدي\\n\\n📖 الفصول المفردة: مجانية بلا نقاط ♾️\\n\\n🧩 رصيد دمج الفصول\\n├ 🎯 {mbase}\\n├ 🎁 {mbonus}\\n├ 📦 {mtotal}\\n├ ✅ {mused}\\n└ 🔋 {mrem}\\n[{mbar}]{balance_note}{forced_note}"),
         reply_markup=kb)
     if mrem<=0 and rec.get("merge_reset_at",0)>time.time():
         asyncio.create_task(_live_balance_timer(sent,uid))
