@@ -2872,44 +2872,49 @@ async def _show_my_account(client,msg,uid,edit=False):
 _balance_timer_tasks = set()
 
 
+def _chapters_balance_content(uid):
+    rec=get_daily_usage(uid)
+    base=get_user_base(uid); bonus=int(rec.get("bonus",0))
+    used=int(rec.get("used",0)); total=base+bonus; rem=max(0,total-used)
+    mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mused=int(rec.get("merge_used",0))
+    mtotal=mbase+mbonus; mrem=max(0,mtotal-mused)
+    now=time.time()
+    merge_note=""; forced_note=""
+    if rec.get("merge_reset_at", 0) > now:
+        h,m,s=get_time_until_reset(uid, "merge")
+        merge_note=f"\\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
+    if rec.get("reset_expires", 0) > now:
+        h,m,s=get_time_until_reset(uid, "forced")
+        forced_note=f"\\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
+    en=get_user_language(uid)=="en"
+    if mrem>0:
+        balance_note="\\n\\n✅ حسابك لا يزال فيه رصيد." if not en else "\\n\\n✅ Your account still has balance."
+    else:
+        balance_note="\\n\\n⚠️ رصيد الدمج انتهى." if not en else "\\n\\n⚠️ Your merge balance is empty."
+    balance_text=(
+        f"📊 رصيدي\\n\\n"
+        f"📖 التحميل الفردي: مجاني\\n\\n"
+        f"🧩 رصيد الدمج\\n"
+        f"الإجمالي: {mtotal:,}\\n"
+        f"المستخدم: {mused:,}\\n"
+        f"المتبقي: {mrem:,}"
+        f"{balance_note}{merge_note}{forced_note}"
+    )
+    timer_active = mrem<=0 and (
+        rec.get("reset_expires",0)>now or rec.get("merge_reset_at",0)>now
+    )
+    return translate_ui_text(uid,balance_text), timer_active
+
+
 async def _show_chapters_balance(client,msg,uid):
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
     if is_vip(uid):
         info=get_vip_info(uid); days=max(0,int((info["expires"]-time.time())//86400))
-        await msg.reply_text(translate_ui_text(uid,f"📊 رصيد الفصول\n\n👑 أنت VIP!\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n\n✨ تحميل غير محدود"), reply_markup=kb); return
-    rec=get_daily_usage(uid); base=get_user_base(uid); bonus=int(rec.get("bonus",0))
-    used=int(rec.get("used",0)); total=base+bonus; rem=max(0,total-used)
-    mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mused=int(rec.get("merge_used",0))
-    mtotal=mbase+mbonus; mrem=max(0,mtotal-mused)
-    merge_note=""; forced_note=""
-    if rec.get("merge_reset_at", 0) > time.time():
-        h,m,s=get_time_until_reset(uid, "merge"); merge_note=f"\n⏰ تجديد: {h:02d}:{m:02d}:{s:02d}"
-    if rec.get("reset_expires", 0) > time.time():
-        h,m,s=get_time_until_reset(uid, "forced"); forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
-    en=get_user_language(uid)=="en"
-    if mrem>0:
-        balance_note="\n\n✅ حسابك لا يزال فيه رصيد." if not en else "\n\n✅ Your account still has balance."
-    else:
-        balance_note="\n\n⚠️ رصيد الدمج انتهى." if not en else "\n\n⚠️ Your merge balance is empty."
-    if mrem<=0:
-        close_button=InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")
-        if rec.get("merge_reset_at",0)>time.time():
-            kb=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[close_button]])
-        else:
-            kb=InlineKeyboardMarkup([[close_button]])
-    balance_text=(
-        f"📊 رصيدي\n\n"
-        f"📖 التحميل الفردي: مجاني\n\n"
-        f"🧩 رصيد الدمج\n"
-        f"الإجمالي: {mtotal:,}\n"
-        f"المستخدم: {mused:,}\n"
-        f"المتبقي: {mrem:,}"
-        f"{balance_note}{forced_note}"
-    )
-    sent=await msg.reply_text(
-        translate_ui_text(uid, balance_text),
-        reply_markup=kb)
-    if mrem<=0 and rec.get("merge_reset_at",0)>time.time():
+        await msg.reply_text(translate_ui_text(uid,f"📊 رصيد الفصول\\n\\n👑 أنت VIP!\\n\\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\\n⏳ {days} يوم\\n\\n✨ تحميل غير محدود"), reply_markup=kb)
+        return
+    balance_text,timer_active=_chapters_balance_content(uid)
+    sent=await msg.reply_text(balance_text,reply_markup=kb)
+    if timer_active:
         task=asyncio.create_task(_live_balance_timer(sent,uid))
         _balance_timer_tasks.add(task)
         task.add_done_callback(_balance_timer_tasks.discard)
@@ -2959,25 +2964,23 @@ def _daily_timer_label(uid):
 
 
 async def _live_balance_timer(message,uid):
-    last_label=_daily_timer_label(uid)
     while True:
         await asyncio.sleep(1)
         try:
-            rec=get_daily_usage(uid)
-            if rec.get("merge_reset_at",0)<=time.time():
-                en=get_user_language(uid)=="en"
-                await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]]))
+            balance_text,timer_active=_chapters_balance_content(uid)
+            await message.edit_text(
+                balance_text,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")
+                ]])
+            )
+            if not timer_active:
                 return
-            current_label=_daily_timer_label(uid)
-            if current_label==last_label:
-                continue
-            en=get_user_language(uid)=="en"
-            markup=InlineKeyboardMarkup([[InlineKeyboardButton(current_label,callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
-            await message.edit_reply_markup(reply_markup=markup)
-            last_label=current_label
         except Exception as exc:
             error=str(exc).lower()
-            if "message to edit not found" in error or "message can't be edited" in error or "message_id_invalid" in error:
+            if any(x in error for x in ("message to edit not found","message can't be edited","message_id_invalid","message is not modified")):
+                if "message is not modified" in error:
+                    continue
                 return
             print(f"[Balance timer] {type(exc).__name__}: {exc}",flush=True)
             await asyncio.sleep(2)
