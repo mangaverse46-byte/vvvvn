@@ -2929,35 +2929,41 @@ def _daily_timer_text(uid):
     mbonus=int(rec.get("merge_bonus",0))
     mrem=max(0,(mbase+mbonus)-int(rec.get("merge_used",0)))
 
-    if rec.get("merge_reset_at",0)>time.time():
-        h,m,s=get_time_until_reset(uid,"merge")
-        merge_timer=f"⏳ الوقت المتبقي: {h:02d}:{m:02d}:{s:02d}" if not en else f"⏳ Time remaining: {h:02d}:{m:02d}:{s:02d}"
-    else:
-        merge_timer="🟢 جاهز الآن" if not en else "🟢 Ready now"
-
     interval=max(1,int(settings.get("daily_reward_interval",86400)//3600))
     unit="hours" if en else "ساعة"
     message=(
         f"⏰ تجديد الرصيد\\n\\n"
         f"💎 رصيد الدمج\\n"
         f"{mrem:,}\\n\\n"
-        f"{merge_timer}\\n"
         f"🔄 يتجدد كل {interval} {unit}" if not en else
         f"⏰ Balance renewal\\n\\n"
         f"💎 Merge balance\\n"
         f"{mrem:,}\\n\\n"
-        f"{merge_timer}\\n"
         f"🔄 Resets every {interval} {unit}"
     )
     return translate_ui_text(uid,message)
 
 
+def _daily_timer_keyboard(uid):
+    en=get_user_language(uid)=="en"
+    rec=get_daily_usage(uid)
+    if rec.get("merge_reset_at",0)>time.time():
+        h,m,s=get_time_until_reset(uid,"merge")
+        label=(f"⏳ الوقت المتبقي: {h:02d}:{m:02d}:{s:02d}" if not en else f"⏳ Time remaining: {h:02d}:{m:02d}:{s:02d}")
+    else:
+        label="🟢 جاهز الآن" if not en else "🟢 Ready now"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(label,callback_data="acc_daily_timer_refresh")],
+        [InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]
+    ])
+
+
 async def _live_daily_timer(message,uid):
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
+    kb=_daily_timer_keyboard(uid)
     while True:
         await asyncio.sleep(30)
         try:
-            await message.edit_text(_daily_timer_text(uid),reply_markup=kb)
+            await message.edit_text(_daily_timer_text(uid),reply_markup=_daily_timer_keyboard(uid))
         except Exception:
             # The user may have closed or deleted the timer message.
             return
@@ -2973,7 +2979,7 @@ async def _show_daily_timer(client,msg,uid):
         await msg.reply_text(translate_ui_text(uid, "👑 عضوية VIP\\n\\n♾️ لا توجد حدود يومية أو انتظار لتجديد الرصيد.\\n✨ استمتع بجميع المزايا بلا قيود."),reply_markup=kb)
         return
 
-    sent=await msg.reply_text(_daily_timer_text(uid),reply_markup=kb)
+    sent=await msg.reply_text(_daily_timer_text(uid),reply_markup=_daily_timer_keyboard(uid))
     rec=get_daily_usage(uid)
     if rec.get("merge_reset_at",0)>time.time():
         asyncio.create_task(_live_daily_timer(sent,uid))
@@ -3421,6 +3427,13 @@ async def unified_callback(client,callback):
     if data=="acc_share": await callback.answer("🔗"); await _show_share_link(client,msg,uid); return
     if data=="acc_upgrade": await callback.answer("👑"); await _show_vip_upgrade(client,msg,uid); return
     if data=="acc_vip_details": await callback.answer("💎"); await _show_vip_details(client,msg,uid); return
+    if data=="acc_daily_timer_refresh":
+        await callback.answer("🔄")
+        try:
+            await msg.edit_text(_daily_timer_text(uid),reply_markup=_daily_timer_keyboard(uid))
+        except Exception:
+            pass
+        return
     if data=="acc_daily_timer": await callback.answer("⏰"); await _show_daily_timer(client,msg,uid); return
     if data=="share_referral": await callback.answer("🔗"); await _show_share_link(client,msg,uid); return
     if data=="vip_upgrade": await callback.answer("👑"); await _show_vip_upgrade(client,msg,uid); return
