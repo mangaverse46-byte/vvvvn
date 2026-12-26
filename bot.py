@@ -1836,18 +1836,20 @@ def get_user_joined(uid):
     except: return time.time()
     row = _conn().execute("SELECT joined FROM users WHERE uid=?", (u,)).fetchone()
     return row["joined"] if row else time.time()
-def increment_user_downloads(uid):
-    try: u = int(uid)
+def increment_user_downloads(uid, amount=1):
+    try:
+        u = int(uid)
+        amount = max(1, int(amount))
     except: return
     _execute(
-        """INSERT INTO users (uid, joined, downloads) VALUES (?,?,1)
-           ON CONFLICT(uid) DO UPDATE SET downloads = downloads + 1""",
-        (u, time.time()),
+        """INSERT INTO users (uid, joined, downloads) VALUES (?,?,?)
+           ON CONFLICT(uid) DO UPDATE SET downloads = downloads + excluded.downloads""",
+        (u, time.time(), amount),
     )
-def increment_download_count(uid=None):
+def increment_download_count(uid=None, chapter_count=1):
     _execute("UPDATE download_stats SET total_downloads = total_downloads + 1 WHERE id = 1")
     if uid is not None:
-        increment_user_downloads(uid)
+        increment_user_downloads(uid, chapter_count)
         _execute("UPDATE users SET points = points + 1 WHERE uid=?", (int(uid),))
 def get_download_count():
     row = _conn().execute("SELECT total_downloads FROM download_stats WHERE id=1").fetchone()
@@ -1884,14 +1886,30 @@ def build_top_keyboard(uid):
 def build_top_text(uid, kind):
     en = get_user_language(uid) == "en"
     configs = {
-        "top_downloads": (get_top_download_users(), "📥 Top Downloads" if en else "📥 توب التحميلات", "downloads" if en else "تحميل"),
-        "top_participants": (get_top_referrers(), "👥 Top Participants" if en else "👥 توب المشاركين", "participants" if en else "مشارك"),
-        "top_points": (get_top_point_users(), "⭐ Top Points" if en else "⭐ توب النقاط", "points" if en else "نقطة"),
+        "top_downloads": (
+            get_top_download_users(),
+            "📥 توب تحميلات الفصول" if not en else "📥 Top Chapter Downloads",
+            "يعرض أكثر الأعضاء تحميلاً للفصول. كل فصل داخل ملف الدمج يُحسب بشكل مستقل." if not en else "Ranks members by chapters downloaded. Each chapter in a merged PDF counts separately.",
+            "فصل" if not en else "chapters",
+        ),
+        "top_participants": (
+            get_top_referrers(),
+            "👥 توب المشاركين عبر رابط الدعوة" if not en else "👥 Top Invite Participants",
+            "يعرض أكثر الأعضاء الذين جلبوا مشاركين جدد عبر رابط الدعوة بعد إكمالهم الاشتراك." if not en else "Ranks members who invited the most new users through their invite link after they complete subscription.",
+            "مشارك" if not en else "participants",
+        ),
+        "top_points": (
+            get_top_point_users(),
+            "⭐ توب أكثر نقاط" if not en else "⭐ Top Points",
+            "كل تحميل ناجح = نقطة واحدة، وكل دعوة مكتملة الاشتراك = 10 نقاط." if not en else "Each successful PDF download earns 1 point; each invited user who completes subscription earns 10 points.",
+            "نقطة" if not en else "points",
+        ),
     }
-    rows, heading, unit = configs[kind]
+    rows, heading, description, unit = configs[kind]
+    lines = [heading, "", description, ""]
     if not rows:
-        return heading + ("\n\nNo results yet." if en else "\n\nلا توجد نتائج حتى الآن.")
-    lines = [heading, ""]
+        lines.append("لا توجد نتائج حتى الآن." if not en else "No results yet.")
+        return "\n".join(lines)
     medals = ("🥇", "🥈", "🥉")
     for index, row in enumerate(rows, 1):
         medal = medals[index - 1] if index <= 3 else f"{index}."
@@ -2864,7 +2882,6 @@ async def build_main_keyboard(uid):
         rows = [
             [InlineKeyboardButton("🔍 Explore & Search", callback_data="main_search")],
             [InlineKeyboardButton("🔥 Latest Releases", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ My Library", callback_data="fav_list")],
-            [InlineKeyboardButton("🏆 Top Bot", callback_data="top_menu")],
             [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🏷️ Categories", callback_data="main_categories")],
             [InlineKeyboardButton("💬 Help Center", callback_data="help_full"), InlineKeyboardButton("📩 Contact Support", callback_data="complaint_start")],
             [InlineKeyboardButton("🌐 Language", callback_data="change_language")],
@@ -2873,11 +2890,11 @@ async def build_main_keyboard(uid):
             rows.append([InlineKeyboardButton("📲 Manga Virus App", callback_data="send_app_message")])
         if settings.get("tutorial_video_url"):
             rows.append([InlineKeyboardButton("🎬 Quick Guide", url=settings["tutorial_video_url"])])
+        rows.append([InlineKeyboardButton("🏆 Top Bot", callback_data="top_menu")])
     else:
         rows = [
             [InlineKeyboardButton("🔍 استكشف وابحث عن مانجا", callback_data="main_search")],
             [InlineKeyboardButton("🔥 أحدث الإصدارات", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ مكتبتي", callback_data="fav_list")],
-            [InlineKeyboardButton("🏆 توب بوت", callback_data="top_menu")],
             [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories")],
             [InlineKeyboardButton("💬 مركز المساعدة", callback_data="help_full"), InlineKeyboardButton("📩 تواصل معنا", callback_data="complaint_start")],
             [InlineKeyboardButton("🌐 اللغة", callback_data="change_language")],
@@ -2886,6 +2903,7 @@ async def build_main_keyboard(uid):
             rows.append([InlineKeyboardButton("📲 تطبيق Manga Virus", callback_data="send_app_message")])
         if settings.get("tutorial_video_url"):
             rows.append([InlineKeyboardButton("🎬 دليل الاستخدام", url=settings["tutorial_video_url"])])
+        rows.append([InlineKeyboardButton("🏆 توب بوت", callback_data="top_menu")])
     return InlineKeyboardMarkup(rows)
 
 def _account_keyboard(uid=None):
@@ -4853,7 +4871,7 @@ async def handle_all_text(client,message):
                 merge_markup = build_merged_pdf_navigation(src)
                 await send_pdf_direct(chat_id=message.chat.id, document=buf, file_name=f"Merge {start_num:g}-{end_num:g} - {safe_title}.pdf",
                     caption=f"🧩 ملف مدمج\n\n📚 <blockquote>{html.escape(str(title or ''))}</blockquote>\n📖 {start_num:g} → {end_num:g}\n📄 {total_images}", progress_message=lm, reply_markup=merge_markup)
-                increment_download_count(uid)
+                increment_download_count(uid, chapter_count=len(selected))
             except Exception as upload_error:
                 refund_merge(uid, count)
                 print(f"[MTProto upload] {type(upload_error).__name__}: {upload_error}", flush=True)
