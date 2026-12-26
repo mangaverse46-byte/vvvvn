@@ -1230,7 +1230,7 @@ def _init_db():
         c = _conn()
         _enable_wal(c)
     c.executescript("""
-    CREATE TABLE IF NOT EXISTS users (uid INTEGER PRIMARY KEY, joined REAL NOT NULL, downloads INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS users (uid INTEGER PRIMARY KEY, joined REAL NOT NULL, downloads INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS user_languages (uid INTEGER PRIMARY KEY, language TEXT NOT NULL DEFAULT 'ar');
     CREATE TABLE IF NOT EXISTS favorites (uid INTEGER NOT NULL, identifier TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, manga_url TEXT NOT NULL, cover TEXT, last_chapter TEXT, notify INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (uid, identifier, source));
     CREATE TABLE IF NOT EXISTS fav_settings (uid INTEGER PRIMARY KEY, notifications_enabled INTEGER NOT NULL DEFAULT 1);
@@ -1244,6 +1244,8 @@ def _init_db():
     CREATE TABLE IF NOT EXISTS download_stats (id INTEGER PRIMARY KEY CHECK (id = 1), total_downloads INTEGER NOT NULL DEFAULT 0);
     INSERT OR IGNORE INTO download_stats (id, total_downloads) VALUES (1, 0);
     """)
+    user_cols = [r["name"] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+    if "points" not in user_cols: c.execute("ALTER TABLE users ADD COLUMN points INTEGER NOT NULL DEFAULT 0")
     cols = [r["name"] for r in c.execute("PRAGMA table_info(daily_usage)").fetchall()]
     if "merge_used" not in cols: c.execute("ALTER TABLE daily_usage ADD COLUMN merge_used INTEGER NOT NULL DEFAULT 0")
     if "merge_bonus" not in cols: c.execute("ALTER TABLE daily_usage ADD COLUMN merge_bonus INTEGER NOT NULL DEFAULT 0")
@@ -1844,10 +1846,57 @@ def increment_user_downloads(uid):
     )
 def increment_download_count(uid=None):
     _execute("UPDATE download_stats SET total_downloads = total_downloads + 1 WHERE id = 1")
-    if uid is not None: increment_user_downloads(uid)
+    if uid is not None:
+        increment_user_downloads(uid)
+        _execute("UPDATE users SET points = points + 1 WHERE uid=?", (int(uid),))
 def get_download_count():
     row = _conn().execute("SELECT total_downloads FROM download_stats WHERE id=1").fetchone()
     return row["total_downloads"] if row else 0
+
+def get_top_download_users(limit=10):
+    return _conn().execute(
+        "SELECT uid, downloads AS score FROM users WHERE downloads > 0 ORDER BY downloads DESC, joined ASC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+
+def get_top_referrers(limit=10):
+    return _conn().execute(
+        "SELECT owner_id AS uid, COUNT(*) AS score FROM referrals WHERE rewarded=1 GROUP BY owner_id ORDER BY score DESC, owner_id ASC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+
+def get_top_point_users(limit=10):
+    return _conn().execute(
+        "SELECT uid, points AS score FROM users WHERE points > 0 ORDER BY points DESC, joined ASC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+
+def build_top_keyboard(uid):
+    en = get_user_language(uid) == "en"
+    rows = [
+        [InlineKeyboardButton("📥 Top Downloads" if en else "📥 توب تحميل", callback_data="top_downloads")],
+        [InlineKeyboardButton("👥 Top Participants" if en else "👥 توب مشاركين", callback_data="top_participants")],
+        [InlineKeyboardButton("⭐ Top Points" if en else "⭐ توب أكثر نقاط", callback_data="top_points")],
+        [InlineKeyboardButton("⬅️ Back" if en else "⬅️ رجوع", callback_data="top_menu_back")],
+    ]
+    return InlineKeyboardMarkup(rows)
+
+def build_top_text(uid, kind):
+    en = get_user_language(uid) == "en"
+    configs = {
+        "top_downloads": (get_top_download_users(), "📥 Top Downloads" if en else "📥 توب التحميلات", "downloads" if en else "تحميل"),
+        "top_participants": (get_top_referrers(), "👥 Top Participants" if en else "👥 توب المشاركين", "participants" if en else "مشارك"),
+        "top_points": (get_top_point_users(), "⭐ Top Points" if en else "⭐ توب النقاط", "points" if en else "نقطة"),
+    }
+    rows, heading, unit = configs[kind]
+    if not rows:
+        return heading + ("\\n\\nNo results yet." if en else "\\n\\nلا توجد نتائج حتى الآن.")
+    lines = [heading, ""]
+    medals = ("🥇", "🥈", "🥉")
+    for index, row in enumerate(rows, 1):
+        medal = medals[index - 1] if index <= 3 else f"{index}."
+        lines.append(f"{medal} {row['uid']} — {row['score']:,} {unit}")
+    return "\\n".join(lines)
 
 def build_admin_stats_text():
     """Build an expanded, database-backed admin dashboard."""
@@ -2815,6 +2864,7 @@ async def build_main_keyboard(uid):
         rows = [
             [InlineKeyboardButton("🔍 Explore & Search", callback_data="main_search")],
             [InlineKeyboardButton("🔥 Latest Releases", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ My Library", callback_data="fav_list")],
+            [InlineKeyboardButton("🏆 Top Bot", callback_data="top_menu")],
             [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🏷️ Categories", callback_data="main_categories")],
             [InlineKeyboardButton("💬 Help Center", callback_data="help_full"), InlineKeyboardButton("📩 Contact Support", callback_data="complaint_start")],
             [InlineKeyboardButton("🌐 Language", callback_data="change_language")],
@@ -2827,6 +2877,7 @@ async def build_main_keyboard(uid):
         rows = [
             [InlineKeyboardButton("🔍 استكشف وابحث عن مانجا", callback_data="main_search")],
             [InlineKeyboardButton("🔥 أحدث الإصدارات", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ مكتبتي", callback_data="fav_list")],
+            [InlineKeyboardButton("🏆 توب بوت", callback_data="top_menu")],
             [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories")],
             [InlineKeyboardButton("💬 مركز المساعدة", callback_data="help_full"), InlineKeyboardButton("📩 تواصل معنا", callback_data="complaint_start")],
             [InlineKeyboardButton("🌐 اللغة", callback_data="change_language")],
@@ -3193,6 +3244,7 @@ async def _try_reward_referral(client,new_uid):
     if not po: return
     if not mark_rewarded(po,new_uid): return
     add_merge_bonus(po,settings.get("referral_bonus_merge",20))
+    _execute("UPDATE users SET points = points + 10 WHERE uid=?", (int(po),))
     try:
         await client.send_message(po,translate_ui_text(po,f"🎉 مبروك!\n\nحصلت على مكافأة دمج الفصول:\n🧩 +{settings.get('referral_bonus_merge',20)}"))
     except: pass
@@ -3310,6 +3362,34 @@ async def unified_callback(client,callback):
         is_sub,_=await is_user_subscribed(client,uid)
         if not is_sub:
             await callback.answer(translate_ui_text(uid,"⚠️ اشترك أولاً"),show_alert=True); await send_subscription_prompt(client,uid,cid); return
+    if data == "top_menu":
+        await msg.edit_text(
+            "🏆 توب بوت\\n\\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
+            else "🏆 Top Bot\\n\\nChoose a leaderboard:",
+            reply_markup=build_top_keyboard(uid),
+        )
+        await callback.answer()
+        return
+    if data == "top_menu_back":
+        await msg.edit_text(
+            "🏆 توب بوت\\n\\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
+            else "🏆 Top Bot\\n\\nChoose a leaderboard:",
+            reply_markup=build_top_keyboard(uid),
+        )
+        await callback.answer()
+        return
+    if data in ("top_downloads", "top_participants", "top_points"):
+        await msg.edit_text(build_top_text(uid, data), reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ رجوع" if get_user_language(uid) != "en" else "⬅️ Back", callback_data="top_menu_back")],
+            [InlineKeyboardButton("🏠 الرئيسية" if get_user_language(uid) != "en" else "🏠 Home", callback_data="top_home")],
+        ]))
+        await callback.answer()
+        return
+    if data == "top_home":
+        welcome = "🖤 Welcome to Manga Virus 🦠" if get_user_language(uid) == "en" else settings.get("welcome_message", "🌟 مرحباً!")
+        await msg.edit_text(welcome, reply_markup=await build_main_keyboard(uid))
+        await callback.answer()
+        return
     if data=="close_list":
         try: await msg.delete()
         except: pass
