@@ -2923,19 +2923,39 @@ async def _show_vip_details(client,msg,uid):
     else: await msg.reply_text(translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), reply_markup=kb)
 
 async def _show_daily_timer(client,msg,uid):
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]])
-    if is_vip(uid): await msg.reply_text(translate_ui_text(uid, "⏰ VIP — بلا انتظار"),reply_markup=kb); return
-    rec=get_daily_usage(uid); base=get_user_base(uid); bonus=int(rec.get("bonus",0))
-    rem=max(0,(base+bonus)-int(rec.get("used",0)))
-    mbase=get_merge_base(uid); mbonus=int(rec.get("merge_bonus",0)); mrem=max(0,(mbase+mbonus)-int(rec.get("merge_used",0)))
-    if rec.get("single_reset_at",0)>time.time(): h,m,s=get_time_until_reset(uid,"single"); single_timer=f"⏳ {h:02d}:{m:02d}:{s:02d}"
-    else: single_timer="✅ جاهز"
-    if rec.get("merge_reset_at",0)>time.time(): h,m,s=get_time_until_reset(uid,"merge"); merge_timer=f"⏳ {h:02d}:{m:02d}:{s:02d}"
-    else: merge_timer="✅ جاهز"
-    unit = "hours" if get_user_language(uid) == "en" else "ساعة"
-    await msg.reply_text(
-        translate_ui_text(uid, f"⏰ الوقت\n\n📖 فردي\n├ 🔋 {rem}\n└ {single_timer}\n\n🧩 دمج\n├ 🔋 {mrem}\n└ {merge_timer}\n\n⏱️ مدة التجديد: {settings.get('daily_reward_interval',86400)//3600}") + f" {unit}",
-        reply_markup=kb)
+    en = get_user_language(uid) == "en"
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")]])
+    if is_vip(uid):
+        await msg.reply_text(translate_ui_text(uid, "👑 عضوية VIP\n\n♾️ لا توجد حدود يومية أو انتظار لتجديد الرصيد.\n✨ استمتع بجميع المزايا بلا قيود."),reply_markup=kb)
+        return
+
+    rec=get_daily_usage(uid)
+    mbase=get_merge_base(uid)
+    mbonus=int(rec.get("merge_bonus",0))
+    mrem=max(0,(mbase+mbonus)-int(rec.get("merge_used",0)))
+
+    if rec.get("merge_reset_at",0)>time.time():
+        h,m,s=get_time_until_reset(uid,"merge")
+        merge_timer=f"⏳ {h:02d}:{m:02d}:{s:02d}"
+        status="⏳ جارٍ انتظار التجديد" if not en else "⏳ Reset countdown"
+    else:
+        merge_timer="✅ جاهز الآن" if not en else "✅ Ready now"
+        status="🟢 الرصيد متاح للاستخدام" if not en else "🟢 Balance available"
+
+    interval=max(1,int(settings.get("daily_reward_interval",86400)//3600))
+    unit="hours" if en else "ساعة"
+    message=(
+        f"⏰ مركز تجديد الرصيد\n"
+        f"━━━━━━━━━━━━━━\n\n"
+        f"🧩 رصيد دمج الفصول\n"
+        f"├ 💎 الرصيد المتاح: {mrem}\n"
+        f"├ 📍 الحالة: {status}\n"
+        f"└ 🕒 موعد التجديد: {merge_timer}\n\n"
+        f"🔄 دورة التجديد\n"
+        f"└ كل {interval} {unit}\n\n"
+        f"✨ تابع الوقت هنا لمعرفة موعد عودة رصيد الدمج."
+    )
+    await msg.reply_text(translate_ui_text(uid,message),reply_markup=kb)
 
 def create_backup_with_custom_token(tk,bn):
     ts=datetime.now().strftime("%Y%m%d_%H%M%S"); safe=re.sub(r'[^A-Za-z0-9_-]','_',bn)[:30]
