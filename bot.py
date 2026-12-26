@@ -4210,8 +4210,8 @@ async def unified_callback(client,callback):
             await callback.answer("انتهت صلاحية الفصل.", show_alert=True); return
         en = get_user_language(uid) == "en"
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📄 Download PDF" if en else "📄 تحميل PDF", callback_data=f"chpdf_{p[1]}_{idx}")],
-            [InlineKeyboardButton("📖 Read online" if en else "📖 قراءة مباشرة", callback_data=f"chread_{p[1]}_{idx}")],
+            [InlineKeyboardButton("🔵 📄 Download PDF" if en else "🔵 📄 تحميل PDF", callback_data=f"chpdf_{p[1]}_{idx}")],
+            [InlineKeyboardButton("🟢 📖 Read online" if en else "🟢 📖 قراءة مباشرة", callback_data=f"chread_{p[1]}_{idx}")],
         ])
         await msg.reply_text("Choose how to open this chapter:" if en else "اختَر طريقة فتح الفصل:", reply_markup=kb)
         await callback.answer()
@@ -4983,8 +4983,8 @@ async def handle_all_text(client,message):
                 "selected_chapters": selected, "start_num": start_num, "end_num": end_num,
             }
             kb = InlineKeyboardMarkup([
-                [InlineKeyboardButton("📄 ملف PDF مدمج", callback_data="mergepdf_confirm")],
-                [InlineKeyboardButton("📖 قراءة مباشرة", callback_data="mergeread_confirm")],
+                [InlineKeyboardButton("🔵 📄 ملف PDF مدمج", callback_data="mergepdf_confirm")],
+                [InlineKeyboardButton("🟢 📖 قراءة مباشرة", callback_data="mergeread_confirm")],
             ])
             await message.reply_text(
                 f"📚 تم تحديد {count} فصل ({start_num:g} → {end_num:g}).\nاختَر طريقة المتابعة:",
