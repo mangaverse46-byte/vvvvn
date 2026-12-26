@@ -3186,6 +3186,322 @@ def get_admin_panel_kb():
         [InlineKeyboardButton("✦ إغلاق لوحة التحكم",callback_data="close_list")]])
 
 # ============ Handlers ============
+def build_help_text(uid):
+    if get_user_language(uid) == "en":
+        help_text = """📘 MANGA VIRUS | COMPLETE HELP CENTER
+
+Welcome to Manga Virus. This guide explains the features available to regular members.
+
+🔎 1. EXPLORE & SEARCH
+Use Explore & Search to find manga or manhwa by name.
+• Enter the title you want to find.
+• Choose one of the available sources.
+• Browse the results and select the correct title.
+• If nothing appears, try the English, original, or alternate title.
+You can also use /search followed by a title, for example: /search Solo Leveling.
+
+🔥 2. LATEST RELEASES
+Shows recently updated manga from the available sources.
+• Open Latest Releases.
+• Select a source.
+• Browse the manga and the latest chapter shown for each title.
+• Select a title to open its details and chapter list.
+This section is useful when you want to discover new updates without searching for a specific title.
+
+🏷️ 3. CATEGORIES
+Browse works by genre/category instead of typing a title.
+• Open Categories.
+• Choose a category.
+• Select a manga from the results to view its details and chapters.
+The available categories and results depend on the source connected to this section.
+
+📖 4. MANGA DETAILS & CHAPTER LIST
+A manga page can show its cover, title, type, genres, story description, number of chapters, and latest chapter.
+• The chapter list is arranged in pages.
+• Use the navigation controls to move between chapter pages.
+• Select the chapter you want, then choose whether to download it as PDF or read it online.
+• Some information may be unavailable if the source does not provide it.
+
+📄 5. DOWNLOAD A SINGLE CHAPTER
+Single-chapter PDF downloads are free and do not use the merge balance.
+1. Open a manga.
+2. Find the required chapter.
+3. Select it and choose Download PDF.
+4. Wait while the bot collects the chapter images and prepares the PDF.
+5. Open the PDF document sent in Telegram.
+The bot may show image-download and file-upload progress. If a source is temporarily unavailable, try again later.
+
+📖 6. READ ONLINE
+You can read a chapter inside Telegram without receiving a PDF file.
+1. Open a manga and select a chapter.
+2. Choose Read Online.
+3. Wait while the reader prepares the pages.
+4. Open the reader to view the chapter.
+Online reading does not deduct merge credits.
+
+🧩 7. MERGE MULTIPLE CHAPTERS
+Merge combines a selected chapter range into one PDF, or lets you read the selected chapters together online.
+1. Open a manga and choose the merge option.
+2. Enter the chapter range as start-end, for example: 1-10.
+3. Check the number of chapters selected.
+4. Choose Combined PDF or Read Online.
+5. For a PDF, wait until extraction and file preparation finish.
+Important:
+• Merge uses merge credits; the required balance is based on the number of selected chapters.
+• Single-chapter downloads are free; merged PDF chapters consume merge balance.
+• The maximum chapters per PDF is limited and shown by the bot when you start a merge.
+• If your balance is insufficient, wait for its renewal or use an available merge reward.
+• Large ranges take longer to process.
+• Online reading of the selected range does not deduct merge credits.
+
+⭐ 8. MY LIBRARY / FAVORITES
+Save manga to your personal library so you can return to them later.
+• Add a manga using the favorite control on its details page.
+• Open My Library to see your saved titles.
+• Select a saved title to reopen its details and chapters.
+• Remove a title when you no longer want it in your library.
+Your library belongs to your Telegram account.
+
+🔔 9. NEW-CHAPTER NOTIFICATIONS
+Notifications can alert you when a saved manga has a new chapter.
+• Enable or disable notifications from the library.
+• Each saved manga can have its own notification setting.
+• The overall notification setting can also be switched on or off.
+Notifications require the manga to be saved and the source to provide updated chapter information.
+
+👤 10. MY ACCOUNT
+The account page displays your Telegram user ID, username when available, registration date, membership type, and recorded downloads.
+• My Balance shows your merge-credit total, used amount, and remaining amount.
+• Single-chapter PDF downloads are free.
+• The merge balance is used for merged PDF chapters.
+• The renewal timer is shown when a timed renewal is active.
+• Refresh updates the account information shown by the bot.
+
+🔗 11. INVITE FRIENDS & SHARE
+The Share section provides your personal invitation link.
+• Copy the link and send it to friends.
+• An invitation is counted for rewards only after the invited person completes the required subscription step.
+• The merge reward amount is displayed in the Share section and may depend on the active bot settings.
+You can also share a specific manga from its details page. The special manga link opens that manga directly in the bot for the recipient.
+
+🏆 12. TOP BOT
+The leaderboard has three public rankings:
+• Top Downloads: ranks members by downloaded chapters. Each chapter inside a merged PDF counts separately.
+• Top Participants: ranks members by successful invitations after the invited people complete subscription.
+• Top Points: each successful PDF download earns 1 point, and each invited user who completes subscription earns 10 points.
+The ranking is based on the bot's recorded activity.
+
+🌐 13. LANGUAGE
+Choose Arabic or English from the Language option. Supported menus and messages will use the selected language.
+
+📩 14. CONTACT SUPPORT
+Use Contact Support to send a message about a problem or suggestion.
+For download problems, include:
+• Manga title.
+• Source name.
+• Chapter number.
+• A short description of what happened.
+Do not send your Telegram password, login code, or other private security information.
+
+🔐 15. SUBSCRIPTION CHECK
+If the bot asks you to join required channels, join all channels shown in the subscription message, then use the verification option. Some bot features remain unavailable until the required subscription is confirmed.
+
+⚠️ GENERAL NOTES
+• Manga and chapter availability depends on the external source.
+• A source may temporarily fail, change its pages, or stop responding.
+• Chapter names, covers, descriptions, and translations are provided by the source and may be incomplete.
+• Do not start another download while a previous operation is still running if the bot asks you to wait.
+• Use /cancel to cancel a text-entry operation when the bot is waiting for information.
+
+Manga Virus — your manga and manhwa companion."""
+    else:
+        help_text = """📘 مركز المساعدة | MANGA VIRUS
+
+أهلاً بك في بوت Manga Virus. هذا الدليل يشرح ميزات الاستخدام المتاحة لجميع الأعضاء، وطريقة الاستفادة من كل قسم.
+
+🔎 1. استكشف وابحث عن مانجا
+هذا القسم مخصص للعثور على المانجا أو المانهوا بالاسم.
+• اضغط «استكشف وابحث عن مانجا».
+• اكتب اسم العمل الذي تريد البحث عنه.
+• اختر أحد المصادر المتاحة.
+• تصفّح النتائج واضغط على العمل الصحيح.
+• إذا لم تظهر نتيجة، جرّب الاسم الإنجليزي أو الاسم الأصلي أو اسماً بديلاً.
+يمكنك أيضاً استخدام الأمر /search متبوعاً بالاسم، مثال:
+ /search Solo Leveling
+
+🔥 2. أحدث الإصدارات
+يعرض الأعمال التي حصلت على تحديثات أو فصول حديثة من المصادر المتاحة.
+• افتح «أحدث الإصدارات».
+• اختر المصدر الذي تريد تصفحه.
+• ستظهر قائمة الأعمال مع أحدث فصل متوفر عندما يقدّم المصدر هذه المعلومة.
+• اضغط على اسم العمل لفتح التفاصيل وقائمة الفصول.
+هذا القسم مناسب لمتابعة الجديد دون الحاجة إلى البحث عن اسم محدد.
+
+🏷️ 3. التصنيفات
+يساعدك هذا القسم على اكتشاف الأعمال حسب النوع أو التصنيف بدلاً من كتابة اسم المانجا.
+• افتح «التصنيفات».
+• اختر التصنيف الذي يناسبك.
+• تصفّح الأعمال الظاهرة.
+• اضغط على العمل لفتح معلوماته وفصوله.
+التصنيفات والنتائج المتاحة تعتمد على المصدر المرتبط بهذا القسم، وقد تختلف عن بقية المصادر.
+
+📖 4. تفاصيل المانجا وقائمة الفصول
+عند فتح أي عمل، تظهر صفحة معلوماته وقد تتضمن:
+• صورة الغلاف واسم المانجا.
+• نوع العمل والتصنيفات.
+• نبذة أو وصف القصة.
+• عدد الفصول المتوفرة.
+• رقم أحدث فصل عند توفره.
+تظهر الفصول على صفحات؛ استخدم أزرار التنقل للانتقال بين صفحات القائمة. اختر الفصل المطلوب لتظهر لك طرق فتحه. بعض المعلومات قد لا تظهر إذا كان المصدر لا يوفرها.
+
+📄 5. تحميل فصل واحد بصيغة PDF
+تحميل الفصل الواحد مجاني ولا يستهلك رصيد الدمج.
+1. افتح صفحة المانجا.
+2. ابحث عن الفصل المطلوب في قائمة الفصول.
+3. اضغط على الفصل واختر «تحميل PDF».
+4. انتظر حتى يجمع البوت صور الفصل ويجهّز ملف PDF.
+5. سيصلك ملف PDF داخل محادثة تيليجرام؛ افتحه لقراءة الفصل.
+قد يعرض البوت نسبة تقدم استخراج الصور وإرسال الملف. إذا كان المصدر متوقفاً مؤقتاً، حاول مرة أخرى لاحقاً.
+
+📖 6. القراءة المباشرة
+تتيح لك قراءة الفصل داخل تيليجرام دون استلام ملف PDF.
+1. افتح المانجا واختر الفصل.
+2. اختر «قراءة مباشرة».
+3. انتظر حتى يتم تجهيز صور الفصل.
+4. افتح القارئ لعرض صفحات الفصل.
+القراءة المباشرة لا تخصم من رصيد الدمج.
+
+🧩 7. دمج عدة فصول
+تستطيع تحديد مجموعة فصول وجمعها في ملف PDF واحد، أو فتحها للقراءة المباشرة ضمن جلسة واحدة.
+1. افتح صفحة المانجا واختر الدمج.
+2. أرسل نطاق الفصول بهذا الشكل: البداية-النهاية.
+3. مثال: 1-10 يعني اختيار الفصول من 1 إلى 10.
+4. راجع عدد الفصول التي تم تحديدها.
+5. اختر «ملف PDF مدمج» أو «قراءة مباشرة».
+6. إذا اخترت PDF، انتظر حتى ينتهي استخراج الصور وتجهيز الملف وإرساله.
+معلومات مهمة عن الدمج:
+• الدمج يستهلك رصيد الدمج، ويُحسب الرصيد حسب عدد الفصول المحددة.
+• تحميل فصل واحد بشكل منفرد مجاني، أما الفصول الموجودة داخل ملف PDF مدمج فتستهلك رصيد الدمج.
+• يوجد حد أقصى لعدد الفصول داخل الملف الواحد، ويعرضه البوت عند بدء عملية الدمج.
+• إذا لم يكن رصيدك كافياً، انتظر موعد التجديد أو استفد من مكافأة دمج متاحة.
+• كلما زاد عدد الفصول زاد وقت المعالجة.
+• اختيار القراءة المباشرة للفصول المحددة لا يخصم رصيد الدمج.
+
+⭐ 8. مكتبتي والمفضلة
+تسمح لك المكتبة بحفظ الأعمال التي تريد الرجوع إليها لاحقاً.
+• أضف المانجا إلى المفضلة من صفحة تفاصيلها.
+• افتح «مكتبتي» لمشاهدة الأعمال المحفوظة.
+• اضغط على أي عمل محفوظ لفتح تفاصيله وفصوله من جديد.
+• يمكنك إزالة العمل من المكتبة عندما لا تحتاج إليه.
+المكتبة مرتبطة بحساب تيليجرام الذي استخدمته مع البوت.
+
+🔔 9. تنبيهات الفصول الجديدة
+يمكن للبوت تنبيهك عند توفر فصل جديد لعمل محفوظ في مكتبتك.
+• فعّل أو أوقف التنبيهات من قسم المكتبة.
+• يمكن التحكم بتنبيه كل مانجا بصورة مستقلة.
+• يوجد أيضاً إعداد عام لتشغيل التنبيهات أو إيقافها.
+حتى تعمل التنبيهات، يجب أن يكون العمل محفوظاً وأن يوفّر مصدره معلومات تحديث الفصول.
+
+👤 10. حسابي
+تعرض صفحة الحساب معلوماتك المسجلة لدى البوت، ومنها:
+• معرّف تيليجرام الرقمي (ID).
+• اسم المستخدم إذا كان متوفراً.
+• تاريخ التسجيل.
+• نوع العضوية.
+• عدد التحميلات المسجلة.
+من داخل الحساب ستجد:
+• «رصيدي»: يعرض إجمالي رصيد الدمج، والرصيد المستخدم، والمتبقي.
+• التحميل الفردي: مجاني.
+• رصيد الدمج: مخصص للفصول التي تجمعها في ملف PDF واحد.
+• مؤقت التجديد: يظهر عندما يكون هناك موعد تجديد مفعّل.
+• «تحديث»: يعيد عرض بيانات الحساب الحالية.
+
+🔗 11. دعوة الأصدقاء ومشاركة الأعمال
+قسم «مشاركة» يعرض رابط الدعوة الشخصي الخاص بك.
+• انسخ رابطك وأرسله إلى أصدقائك.
+• لا تُحتسب الدعوة للمكافأة إلا بعد أن يكمل الشخص المدعو خطوة الاشتراك المطلوبة.
+• يعرض القسم مكافأة دمج الفصول المرتبطة بالدعوة، وقد تختلف قيمتها حسب إعدادات البوت الحالية.
+ويمكنك أيضاً مشاركة مانجا محددة من صفحة تفاصيلها. رابط مشاركة المانجا يفتح البوت عند المستلم ويعرض العمل المطلوب مباشرة.
+
+🏆 12. توب بوت
+يعرض ثلاثة أنواع من الترتيب بين أعضاء البوت:
+• توب تحميلات الفصول: يرتّب الأعضاء حسب عدد الفصول التي حمّلوها. كل فصل داخل ملف PDF مدمج يُحسب بشكل مستقل.
+• توب المشاركين: يعرض الأعضاء حسب عدد الأشخاص الذين دعوهم وأكملوا الاشتراك المطلوب.
+• توب أكثر نقاط: كل تحميل PDF ناجح يمنح نقطة واحدة، وكل شخص تتم دعوته ويكمل الاشتراك يمنح 10 نقاط.
+تعتمد النتائج على النشاط الذي سجّله البوت.
+
+🌐 13. اللغة
+من خيار «اللغة» تستطيع اختيار العربية أو English. ستظهر القوائم والرسائل المدعومة باللغة التي اخترتها.
+
+📩 14. تواصل معنا
+استخدم «تواصل معنا» لإرسال مشكلة أو اقتراح إلى فريق الدعم.
+إذا كانت المشكلة متعلقة بالتحميل، اذكر المعلومات التالية:
+• اسم المانجا.
+• اسم المصدر.
+• رقم الفصل.
+• شرح مختصر لما حدث أو رسالة الخطأ التي ظهرت.
+لا ترسل كلمة مرور تيليجرام أو رمز تسجيل الدخول أو أي معلومات أمنية خاصة.
+
+🔐 15. التحقق من الاشتراك
+إذا طلب منك البوت الاشتراك في قنوات محددة، اشترك في جميع القنوات الظاهرة في رسالة الاشتراك، ثم اضغط خيار التحقق. بعض ميزات البوت لن تعمل قبل تأكيد الاشتراك المطلوب.
+
+⚠️ ملاحظات عامة
+• توفر المانجا والفصول يعتمد على المصادر الخارجية.
+• قد يتوقف أحد المصادر مؤقتاً أو يغيّر طريقة عرض صفحاته.
+• الأغلفة والأوصاف وأسماء الفصول يوفرها المصدر، وقد تكون بعض المعلومات ناقصة.
+• إذا طلب منك البوت الانتظار بسبب عملية تحميل جارية، انتظر حتى تنتهي قبل بدء عملية أخرى.
+• استخدم الأمر /cancel لإلغاء إدخال نصي عندما يكون البوت بانتظار معلومات منك.
+
+Manga Virus — عالمك للمانجا والمانهوا."""
+    return help_text
+
+
+def build_help_pages(uid):
+    paragraphs = build_help_text(uid).split("\n\n")
+    pages = []
+    current = ""
+    for paragraph in paragraphs:
+        candidate = paragraph if not current else current + "\n\n" + paragraph
+        if len(candidate) <= 3200:
+            current = candidate
+        else:
+            if current:
+                pages.append(current)
+            while len(paragraph) > 3200:
+                pages.append(paragraph[:3200])
+                paragraph = paragraph[3200:]
+            current = paragraph
+    if current:
+        pages.append(current)
+    return pages
+
+
+def help_page_keyboard(uid, page, total, intro=False):
+    en = get_user_language(uid) == "en"
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Previous" if en else "⬅️ السابق", callback_data=("welcome_help_page_" if intro else "help_page_") + str(page - 1)))
+    if page < total - 1:
+        nav.append(InlineKeyboardButton("Next ➡️" if en else "التالي ➡️", callback_data=("welcome_help_page_" if intro else "help_page_") + str(page + 1)))
+    rows = [nav] if nav else []
+    if intro:
+        rows.append([InlineKeyboardButton("⏭ Skip" if en else "⏭ تخطي", callback_data="welcome_help_skip")])
+    else:
+        rows.append([InlineKeyboardButton("⬅️ Back" if en else "⬅️ رجوع", callback_data="help_back_home")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def send_welcome_help_page(client, cid, uid, page=0, message=None):
+    pages = build_help_pages(uid)
+    page = max(0, min(page, len(pages) - 1))
+    footer = f"\n\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\n\n📄 الصفحة {page + 1} من {len(pages)}"
+    markup = help_page_keyboard(uid, page, len(pages), intro=True)
+    if message:
+        await message.edit_text(pages[page] + footer, reply_markup=markup, disable_web_page_preview=True)
+    else:
+        await client.send_message(cid, pages[page] + footer, reply_markup=markup, disable_web_page_preview=True)
+
+
 async def _start_cmd_impl(client,message):
     uid=message.from_user.id
     if settings.get("maintenance_mode", False) and not is_admin_any(uid):
@@ -3193,6 +3509,8 @@ async def _start_cmd_impl(client,message):
     if is_banned(uid) and uid not in OWNER_IDS:
         await message.reply_text(translate_ui_text(uid,"🚫 أنت محظور")); return
     is_new=add_user(uid); ref_owner=None; gift_code=None; show_data=None
+    if is_new:
+        user_data.setdefault(uid, {})["first_start_intro_pending"] = True
     if len(message.text.split())>1:
         pl=message.text.split()[1]
         if pl.startswith("ref_"):
@@ -3231,6 +3549,9 @@ async def _start_cmd_impl(client,message):
     if gift_code: await _process_gift_claim(client, message.chat.id, uid, gift_code)
     if show_data:
         await _show_manga_by_deeplink(client, message.chat.id, uid, show_data['src'], show_data['ident'])
+        return
+    if user_data.get(uid, {}).pop("first_start_intro_pending", False):
+        await send_welcome_help_page(client, message.chat.id, uid, 0)
         return
     kb=await build_main_keyboard(uid); wt=settings.get("welcome_message","🌟 مرحباً!")
     await send_message_with_image(client,message.chat.id,wt,"welcome_image",kb)
@@ -3435,312 +3756,39 @@ async def unified_callback(client,callback):
         try: await msg.delete()
         except: pass
         await callback.answer("❌"); return
-    if data in ("help_full", "help", "help_home") or data.startswith(("help_topic_", "help_page_")):
+    if data == "welcome_help_skip":
         await callback.answer()
-        if get_user_language(uid) == "en":
-            help_text = """📘 MANGA VIRUS | COMPLETE HELP CENTER
-
-Welcome to Manga Virus. This guide explains the features available to regular members.
-
-🔎 1. EXPLORE & SEARCH
-Use Explore & Search to find manga or manhwa by name.
-• Enter the title you want to find.
-• Choose one of the available sources.
-• Browse the results and select the correct title.
-• If nothing appears, try the English, original, or alternate title.
-You can also use /search followed by a title, for example: /search Solo Leveling.
-
-🔥 2. LATEST RELEASES
-Shows recently updated manga from the available sources.
-• Open Latest Releases.
-• Select a source.
-• Browse the manga and the latest chapter shown for each title.
-• Select a title to open its details and chapter list.
-This section is useful when you want to discover new updates without searching for a specific title.
-
-🏷️ 3. CATEGORIES
-Browse works by genre/category instead of typing a title.
-• Open Categories.
-• Choose a category.
-• Select a manga from the results to view its details and chapters.
-The available categories and results depend on the source connected to this section.
-
-📖 4. MANGA DETAILS & CHAPTER LIST
-A manga page can show its cover, title, type, genres, story description, number of chapters, and latest chapter.
-• The chapter list is arranged in pages.
-• Use the navigation controls to move between chapter pages.
-• Select the chapter you want, then choose whether to download it as PDF or read it online.
-• Some information may be unavailable if the source does not provide it.
-
-📄 5. DOWNLOAD A SINGLE CHAPTER
-Single-chapter PDF downloads are free and do not use the merge balance.
-1. Open a manga.
-2. Find the required chapter.
-3. Select it and choose Download PDF.
-4. Wait while the bot collects the chapter images and prepares the PDF.
-5. Open the PDF document sent in Telegram.
-The bot may show image-download and file-upload progress. If a source is temporarily unavailable, try again later.
-
-📖 6. READ ONLINE
-You can read a chapter inside Telegram without receiving a PDF file.
-1. Open a manga and select a chapter.
-2. Choose Read Online.
-3. Wait while the reader prepares the pages.
-4. Open the reader to view the chapter.
-Online reading does not deduct merge credits.
-
-🧩 7. MERGE MULTIPLE CHAPTERS
-Merge combines a selected chapter range into one PDF, or lets you read the selected chapters together online.
-1. Open a manga and choose the merge option.
-2. Enter the chapter range as start-end, for example: 1-10.
-3. Check the number of chapters selected.
-4. Choose Combined PDF or Read Online.
-5. For a PDF, wait until extraction and file preparation finish.
-Important:
-• Merge uses merge credits; the required balance is based on the number of selected chapters.
-• Single-chapter downloads are free; merged PDF chapters consume merge balance.
-• The maximum chapters per PDF is limited and shown by the bot when you start a merge.
-• If your balance is insufficient, wait for its renewal or use an available merge reward.
-• Large ranges take longer to process.
-• Online reading of the selected range does not deduct merge credits.
-
-⭐ 8. MY LIBRARY / FAVORITES
-Save manga to your personal library so you can return to them later.
-• Add a manga using the favorite control on its details page.
-• Open My Library to see your saved titles.
-• Select a saved title to reopen its details and chapters.
-• Remove a title when you no longer want it in your library.
-Your library belongs to your Telegram account.
-
-🔔 9. NEW-CHAPTER NOTIFICATIONS
-Notifications can alert you when a saved manga has a new chapter.
-• Enable or disable notifications from the library.
-• Each saved manga can have its own notification setting.
-• The overall notification setting can also be switched on or off.
-Notifications require the manga to be saved and the source to provide updated chapter information.
-
-👤 10. MY ACCOUNT
-The account page displays your Telegram user ID, username when available, registration date, membership type, and recorded downloads.
-• My Balance shows your merge-credit total, used amount, and remaining amount.
-• Single-chapter PDF downloads are free.
-• The merge balance is used for merged PDF chapters.
-• The renewal timer is shown when a timed renewal is active.
-• Refresh updates the account information shown by the bot.
-
-🔗 11. INVITE FRIENDS & SHARE
-The Share section provides your personal invitation link.
-• Copy the link and send it to friends.
-• An invitation is counted for rewards only after the invited person completes the required subscription step.
-• The merge reward amount is displayed in the Share section and may depend on the active bot settings.
-You can also share a specific manga from its details page. The special manga link opens that manga directly in the bot for the recipient.
-
-🏆 12. TOP BOT
-The leaderboard has three public rankings:
-• Top Downloads: ranks members by downloaded chapters. Each chapter inside a merged PDF counts separately.
-• Top Participants: ranks members by successful invitations after the invited people complete subscription.
-• Top Points: each successful PDF download earns 1 point, and each invited user who completes subscription earns 10 points.
-The ranking is based on the bot's recorded activity.
-
-🌐 13. LANGUAGE
-Choose Arabic or English from the Language option. Supported menus and messages will use the selected language.
-
-📩 14. CONTACT SUPPORT
-Use Contact Support to send a message about a problem or suggestion.
-For download problems, include:
-• Manga title.
-• Source name.
-• Chapter number.
-• A short description of what happened.
-Do not send your Telegram password, login code, or other private security information.
-
-🔐 15. SUBSCRIPTION CHECK
-If the bot asks you to join required channels, join all channels shown in the subscription message, then use the verification option. Some bot features remain unavailable until the required subscription is confirmed.
-
-⚠️ GENERAL NOTES
-• Manga and chapter availability depends on the external source.
-• A source may temporarily fail, change its pages, or stop responding.
-• Chapter names, covers, descriptions, and translations are provided by the source and may be incomplete.
-• Do not start another download while a previous operation is still running if the bot asks you to wait.
-• Use /cancel to cancel a text-entry operation when the bot is waiting for information.
-
-Manga Virus — your manga and manhwa companion."""
-        else:
-            help_text = """📘 مركز المساعدة | MANGA VIRUS
-
-أهلاً بك في بوت Manga Virus. هذا الدليل يشرح ميزات الاستخدام المتاحة لجميع الأعضاء، وطريقة الاستفادة من كل قسم.
-
-🔎 1. استكشف وابحث عن مانجا
-هذا القسم مخصص للعثور على المانجا أو المانهوا بالاسم.
-• اضغط «استكشف وابحث عن مانجا».
-• اكتب اسم العمل الذي تريد البحث عنه.
-• اختر أحد المصادر المتاحة.
-• تصفّح النتائج واضغط على العمل الصحيح.
-• إذا لم تظهر نتيجة، جرّب الاسم الإنجليزي أو الاسم الأصلي أو اسماً بديلاً.
-يمكنك أيضاً استخدام الأمر /search متبوعاً بالاسم، مثال:
- /search Solo Leveling
-
-🔥 2. أحدث الإصدارات
-يعرض الأعمال التي حصلت على تحديثات أو فصول حديثة من المصادر المتاحة.
-• افتح «أحدث الإصدارات».
-• اختر المصدر الذي تريد تصفحه.
-• ستظهر قائمة الأعمال مع أحدث فصل متوفر عندما يقدّم المصدر هذه المعلومة.
-• اضغط على اسم العمل لفتح التفاصيل وقائمة الفصول.
-هذا القسم مناسب لمتابعة الجديد دون الحاجة إلى البحث عن اسم محدد.
-
-🏷️ 3. التصنيفات
-يساعدك هذا القسم على اكتشاف الأعمال حسب النوع أو التصنيف بدلاً من كتابة اسم المانجا.
-• افتح «التصنيفات».
-• اختر التصنيف الذي يناسبك.
-• تصفّح الأعمال الظاهرة.
-• اضغط على العمل لفتح معلوماته وفصوله.
-التصنيفات والنتائج المتاحة تعتمد على المصدر المرتبط بهذا القسم، وقد تختلف عن بقية المصادر.
-
-📖 4. تفاصيل المانجا وقائمة الفصول
-عند فتح أي عمل، تظهر صفحة معلوماته وقد تتضمن:
-• صورة الغلاف واسم المانجا.
-• نوع العمل والتصنيفات.
-• نبذة أو وصف القصة.
-• عدد الفصول المتوفرة.
-• رقم أحدث فصل عند توفره.
-تظهر الفصول على صفحات؛ استخدم أزرار التنقل للانتقال بين صفحات القائمة. اختر الفصل المطلوب لتظهر لك طرق فتحه. بعض المعلومات قد لا تظهر إذا كان المصدر لا يوفرها.
-
-📄 5. تحميل فصل واحد بصيغة PDF
-تحميل الفصل الواحد مجاني ولا يستهلك رصيد الدمج.
-1. افتح صفحة المانجا.
-2. ابحث عن الفصل المطلوب في قائمة الفصول.
-3. اضغط على الفصل واختر «تحميل PDF».
-4. انتظر حتى يجمع البوت صور الفصل ويجهّز ملف PDF.
-5. سيصلك ملف PDF داخل محادثة تيليجرام؛ افتحه لقراءة الفصل.
-قد يعرض البوت نسبة تقدم استخراج الصور وإرسال الملف. إذا كان المصدر متوقفاً مؤقتاً، حاول مرة أخرى لاحقاً.
-
-📖 6. القراءة المباشرة
-تتيح لك قراءة الفصل داخل تيليجرام دون استلام ملف PDF.
-1. افتح المانجا واختر الفصل.
-2. اختر «قراءة مباشرة».
-3. انتظر حتى يتم تجهيز صور الفصل.
-4. افتح القارئ لعرض صفحات الفصل.
-القراءة المباشرة لا تخصم من رصيد الدمج.
-
-🧩 7. دمج عدة فصول
-تستطيع تحديد مجموعة فصول وجمعها في ملف PDF واحد، أو فتحها للقراءة المباشرة ضمن جلسة واحدة.
-1. افتح صفحة المانجا واختر الدمج.
-2. أرسل نطاق الفصول بهذا الشكل: البداية-النهاية.
-3. مثال: 1-10 يعني اختيار الفصول من 1 إلى 10.
-4. راجع عدد الفصول التي تم تحديدها.
-5. اختر «ملف PDF مدمج» أو «قراءة مباشرة».
-6. إذا اخترت PDF، انتظر حتى ينتهي استخراج الصور وتجهيز الملف وإرساله.
-معلومات مهمة عن الدمج:
-• الدمج يستهلك رصيد الدمج، ويُحسب الرصيد حسب عدد الفصول المحددة.
-• تحميل فصل واحد بشكل منفرد مجاني، أما الفصول الموجودة داخل ملف PDF مدمج فتستهلك رصيد الدمج.
-• يوجد حد أقصى لعدد الفصول داخل الملف الواحد، ويعرضه البوت عند بدء عملية الدمج.
-• إذا لم يكن رصيدك كافياً، انتظر موعد التجديد أو استفد من مكافأة دمج متاحة.
-• كلما زاد عدد الفصول زاد وقت المعالجة.
-• اختيار القراءة المباشرة للفصول المحددة لا يخصم رصيد الدمج.
-
-⭐ 8. مكتبتي والمفضلة
-تسمح لك المكتبة بحفظ الأعمال التي تريد الرجوع إليها لاحقاً.
-• أضف المانجا إلى المفضلة من صفحة تفاصيلها.
-• افتح «مكتبتي» لمشاهدة الأعمال المحفوظة.
-• اضغط على أي عمل محفوظ لفتح تفاصيله وفصوله من جديد.
-• يمكنك إزالة العمل من المكتبة عندما لا تحتاج إليه.
-المكتبة مرتبطة بحساب تيليجرام الذي استخدمته مع البوت.
-
-🔔 9. تنبيهات الفصول الجديدة
-يمكن للبوت تنبيهك عند توفر فصل جديد لعمل محفوظ في مكتبتك.
-• فعّل أو أوقف التنبيهات من قسم المكتبة.
-• يمكن التحكم بتنبيه كل مانجا بصورة مستقلة.
-• يوجد أيضاً إعداد عام لتشغيل التنبيهات أو إيقافها.
-حتى تعمل التنبيهات، يجب أن يكون العمل محفوظاً وأن يوفّر مصدره معلومات تحديث الفصول.
-
-👤 10. حسابي
-تعرض صفحة الحساب معلوماتك المسجلة لدى البوت، ومنها:
-• معرّف تيليجرام الرقمي (ID).
-• اسم المستخدم إذا كان متوفراً.
-• تاريخ التسجيل.
-• نوع العضوية.
-• عدد التحميلات المسجلة.
-من داخل الحساب ستجد:
-• «رصيدي»: يعرض إجمالي رصيد الدمج، والرصيد المستخدم، والمتبقي.
-• التحميل الفردي: مجاني.
-• رصيد الدمج: مخصص للفصول التي تجمعها في ملف PDF واحد.
-• مؤقت التجديد: يظهر عندما يكون هناك موعد تجديد مفعّل.
-• «تحديث»: يعيد عرض بيانات الحساب الحالية.
-
-🔗 11. دعوة الأصدقاء ومشاركة الأعمال
-قسم «مشاركة» يعرض رابط الدعوة الشخصي الخاص بك.
-• انسخ رابطك وأرسله إلى أصدقائك.
-• لا تُحتسب الدعوة للمكافأة إلا بعد أن يكمل الشخص المدعو خطوة الاشتراك المطلوبة.
-• يعرض القسم مكافأة دمج الفصول المرتبطة بالدعوة، وقد تختلف قيمتها حسب إعدادات البوت الحالية.
-ويمكنك أيضاً مشاركة مانجا محددة من صفحة تفاصيلها. رابط مشاركة المانجا يفتح البوت عند المستلم ويعرض العمل المطلوب مباشرة.
-
-🏆 12. توب بوت
-يعرض ثلاثة أنواع من الترتيب بين أعضاء البوت:
-• توب تحميلات الفصول: يرتّب الأعضاء حسب عدد الفصول التي حمّلوها. كل فصل داخل ملف PDF مدمج يُحسب بشكل مستقل.
-• توب المشاركين: يعرض الأعضاء حسب عدد الأشخاص الذين دعوهم وأكملوا الاشتراك المطلوب.
-• توب أكثر نقاط: كل تحميل PDF ناجح يمنح نقطة واحدة، وكل شخص تتم دعوته ويكمل الاشتراك يمنح 10 نقاط.
-تعتمد النتائج على النشاط الذي سجّله البوت.
-
-🌐 13. اللغة
-من خيار «اللغة» تستطيع اختيار العربية أو English. ستظهر القوائم والرسائل المدعومة باللغة التي اخترتها.
-
-📩 14. تواصل معنا
-استخدم «تواصل معنا» لإرسال مشكلة أو اقتراح إلى فريق الدعم.
-إذا كانت المشكلة متعلقة بالتحميل، اذكر المعلومات التالية:
-• اسم المانجا.
-• اسم المصدر.
-• رقم الفصل.
-• شرح مختصر لما حدث أو رسالة الخطأ التي ظهرت.
-لا ترسل كلمة مرور تيليجرام أو رمز تسجيل الدخول أو أي معلومات أمنية خاصة.
-
-🔐 15. التحقق من الاشتراك
-إذا طلب منك البوت الاشتراك في قنوات محددة، اشترك في جميع القنوات الظاهرة في رسالة الاشتراك، ثم اضغط خيار التحقق. بعض ميزات البوت لن تعمل قبل تأكيد الاشتراك المطلوب.
-
-⚠️ ملاحظات عامة
-• توفر المانجا والفصول يعتمد على المصادر الخارجية.
-• قد يتوقف أحد المصادر مؤقتاً أو يغيّر طريقة عرض صفحاته.
-• الأغلفة والأوصاف وأسماء الفصول يوفرها المصدر، وقد تكون بعض المعلومات ناقصة.
-• إذا طلب منك البوت الانتظار بسبب عملية تحميل جارية، انتظر حتى تنتهي قبل بدء عملية أخرى.
-• استخدم الأمر /cancel لإلغاء إدخال نصي عندما يكون البوت بانتظار معلومات منك.
-
-Manga Virus — عالمك للمانجا والمانهوا."""
-        # Keep the guide in one Telegram message and navigate by editing it.
-        pages = []
-        current = ""
-        for paragraph in help_text.split("\n\n"):
-            candidate = paragraph if not current else current + "\n\n" + paragraph
-            if len(candidate) <= 3200:
-                current = candidate
-            else:
-                if current:
-                    pages.append(current)
-                while len(paragraph) > 3200:
-                    pages.append(paragraph[:3200])
-                    paragraph = paragraph[3200:]
-                current = paragraph
-        if current:
-            pages.append(current)
-
+        try: await msg.delete()
+        except: pass
+        welcome = "🖤 Welcome to Manga Virus 🦠" if get_user_language(uid) == "en" else settings.get("welcome_message", "🌟 مرحباً!")
+        await client.send_message(cid, welcome, reply_markup=await build_main_keyboard(uid))
+        return
+    if data == "help_back_home":
+        await callback.answer()
+        welcome = "🖤 Welcome to Manga Virus 🦠" if get_user_language(uid) == "en" else settings.get("welcome_message", "🌟 مرحباً!")
+        await msg.edit_text(welcome, reply_markup=await build_main_keyboard(uid))
+        return
+    if data in ("help_full", "help", "help_home", "welcome_help") or data.startswith(("help_topic_", "help_page_", "welcome_help_page_")):
+        await callback.answer()
+        help_text = build_help_text(uid)
+        intro = data == "welcome_help" or data.startswith("welcome_help_page_")
+        pages = build_help_pages(uid)
         page = 0
-        if data.startswith("help_page_"):
+        prefix = "welcome_help_page_" if intro else "help_page_"
+        if data.startswith(prefix):
             try:
-                page = int(data.rsplit("_", 1)[1])
+                page = int(data[len(prefix):])
             except (TypeError, ValueError):
                 page = 0
         page = max(0, min(page, len(pages) - 1))
-
         footer = f"\n\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\n\n📄 الصفحة {page + 1} من {len(pages)}"
-        nav = []
-        if page > 0:
-            nav.append(InlineKeyboardButton("⬅️ Previous" if get_user_language(uid) == "en" else "⬅️ السابق", callback_data=f"help_page_{page - 1}"))
-        if page < len(pages) - 1:
-            nav.append(InlineKeyboardButton("Next ➡️" if get_user_language(uid) == "en" else "التالي ➡️", callback_data=f"help_page_{page + 1}"))
-        keyboard = InlineKeyboardMarkup([nav]) if nav else None
+        keyboard = help_page_keyboard(uid, page, len(pages), intro=intro)
 
         try:
             await msg.edit_text(pages[page] + footer, reply_markup=keyboard, disable_web_page_preview=True)
         except Exception as exc:
             # On the first open, if the menu message cannot be edited, send the first page.
-            if data in ("help_full", "help", "help_home"):
+            if data in ("help_full", "help", "help_home", "welcome_help"):
                 await msg.reply_text(pages[page] + footer, reply_markup=keyboard, disable_web_page_preview=True)
             else:
                 raise
