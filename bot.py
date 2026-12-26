@@ -3435,7 +3435,7 @@ async def unified_callback(client,callback):
         try: await msg.delete()
         except: pass
         await callback.answer("❌"); return
-    if data in ("help_full", "help", "help_home") or data.startswith("help_topic_"):
+    if data in ("help_full", "help", "help_home") or data.startswith(("help_topic_", "help_page_")):
         await callback.answer()
         if get_user_language(uid) == "en":
             help_text = """📘 MANGA VIRUS | COMPLETE HELP CENTER
@@ -3703,26 +3703,47 @@ Manga Virus — your manga and manhwa companion."""
 • استخدم الأمر /cancel لإلغاء إدخال نصي عندما يكون البوت بانتظار معلومات منك.
 
 Manga Virus — عالمك للمانجا والمانهوا."""
-        # Telegram limits a text message to 4096 characters. The full guide is
-        # intentionally detailed, so split it at paragraph boundaries.
-        paragraphs = help_text.split("\n\n")
-        chunks = []
+        # Keep the guide in one Telegram message and navigate by editing it.
+        pages = []
         current = ""
-        for paragraph in paragraphs:
+        for paragraph in help_text.split("\n\n"):
             candidate = paragraph if not current else current + "\n\n" + paragraph
-            if len(candidate) <= 3800:
+            if len(candidate) <= 3200:
                 current = candidate
-                continue
-            if current:
-                chunks.append(current)
-            while len(paragraph) > 3800:
-                chunks.append(paragraph[:3800])
-                paragraph = paragraph[3800:]
-            current = paragraph
+            else:
+                if current:
+                    pages.append(current)
+                while len(paragraph) > 3200:
+                    pages.append(paragraph[:3200])
+                    paragraph = paragraph[3200:]
+                current = paragraph
         if current:
-            chunks.append(current)
-        for chunk in chunks:
-            await msg.reply_text(chunk, disable_web_page_preview=True)
+            pages.append(current)
+
+        page = 0
+        if data.startswith("help_page_"):
+            try:
+                page = int(data.rsplit("_", 1)[1])
+            except (TypeError, ValueError):
+                page = 0
+        page = max(0, min(page, len(pages) - 1))
+
+        footer = f"\\n\\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\\n\\n📄 الصفحة {page + 1} من {len(pages)}"
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ Previous" if get_user_language(uid) == "en" else "⬅️ السابق", callback_data=f"help_page_{page - 1}"))
+        if page < len(pages) - 1:
+            nav.append(InlineKeyboardButton("Next ➡️" if get_user_language(uid) == "en" else "التالي ➡️", callback_data=f"help_page_{page + 1}"))
+        keyboard = InlineKeyboardMarkup([nav]) if nav else None
+
+        try:
+            await msg.edit_text(pages[page] + footer, reply_markup=keyboard, disable_web_page_preview=True)
+        except Exception as exc:
+            # On the first open, if the menu message cannot be edited, send the first page.
+            if data in ("help_full", "help", "help_home"):
+                await msg.reply_text(pages[page] + footer, reply_markup=keyboard, disable_web_page_preview=True)
+            else:
+                raise
         return
     if data=="main_search":
         await callback.answer("🔍")
