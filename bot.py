@@ -4978,7 +4978,7 @@ async def handle_all_text(client,message):
         if not selected: await message.reply_text(translate_ui_text(uid,"📚 لم يتم العثور على فصول ضمن هذا النطاق.\nتحقق من أرقام الفصول وأرسل نطاقاً آخر.")); return
         count = len(selected); mmax = PDF_MAX_CHAPTERS
         if not info.pop("merge_method_confirmed", False):
-            info["pending_merge_reader_choice"] = {
+            user_data.setdefault(uid, {})["pending_merge_reader_choice"] = {
                 "src": src, "ident": ident, "all_chapters": chs,
                 "selected_chapters": selected, "start_num": start_num, "end_num": end_num,
             }
