@@ -2847,7 +2847,7 @@ def _account_keyboard(uid=None):
     en = uid is not None and get_user_language(uid) == "en"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 My balance" if en else "📊 رصيدي",callback_data="acc_chapters"), InlineKeyboardButton("🔗 Share" if en else "🔗 مشاركة",callback_data="acc_share")],
-        [InlineKeyboardButton("⏰ Reset timer" if en else "⏰ وقت التجديد",callback_data="acc_daily_timer"), InlineKeyboardButton("👑 Upgrade to VIP" if en else "👑 ترقية VIP",callback_data="acc_upgrade")],
+        [InlineKeyboardButton("👑 Upgrade to VIP" if en else "👑 ترقية VIP",callback_data="acc_upgrade")],
         [InlineKeyboardButton("💎 VIP details" if en else "💎 تفاصيل VIP",callback_data="acc_vip_details"), InlineKeyboardButton("🔄 Refresh" if en else "🔄 تحديث",callback_data="my_account_refresh")],
         [InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")],
     ])
@@ -2883,9 +2883,20 @@ async def _show_chapters_balance(client,msg,uid):
     if rec.get("reset_expires", 0) > time.time():
         h,m,s=get_time_until_reset(uid, "forced"); forced_note=f"\n⚡ تصفير: {h:02d}:{m:02d}:{s:02d}"
     mpct=int((mrem/mtotal)*10) if mtotal>0 else 0; mbar="█"*mpct+"░"*(10-mpct)
-    await msg.reply_text(
-        translate_ui_text(uid, f"📊 رصيدي\n\n📖 الفصول المفردة: مجانية بلا نقاط ♾️\n\n🧩 رصيد دمج الفصول\n├ 🎯 {mbase}\n├ 🎁 {mbonus}\n├ 📦 {mtotal}\n├ ✅ {mused}\n└ 🔋 {mrem}\n[{mbar}]{merge_note}{forced_note}"),
+    en=get_user_language(uid)=="en"
+    if mrem>0:
+        balance_note="\\n\\n✅ حسابك لا يزال فيه رصيد." if not en else "\\n\\n✅ Your account still has balance."
+    else:
+        balance_note="\\n\\n⚠️ رصيد الدمج انتهى." if not en else "\\n\\n⚠️ Your merge balance is empty."
+    if mrem<=0 and rec.get("merge_reset_at",0)>time.time():
+        h,m,s=get_time_until_reset(uid,"merge")
+        timer_label=f"⏳ {h:02d}:{m:02d}:{s:02d}"
+        kb=InlineKeyboardMarkup([[InlineKeyboardButton(timer_label,callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]])
+    sent=await msg.reply_text(
+        translate_ui_text(uid, f"📊 رصيدي\\n\\n📖 الفصول المفردة: مجانية بلا نقاط ♾️\\n\\n🧩 رصيد دمج الفصول\\n├ 🎯 {mbase}\\n├ 🎁 {mbonus}\\n├ 📦 {mtotal}\\n├ ✅ {mused}\\n└ 🔋 {mrem}\\n[{mbar}]{balance_note}{merge_note}{forced_note}"),
         reply_markup=kb)
+    if mrem<=0 and rec.get("merge_reset_at",0)>time.time():
+        asyncio.create_task(_live_balance_timer(sent,uid))
 
 async def _show_share_link(client,msg,uid):
     link=get_referral_link(uid)
@@ -2922,40 +2933,26 @@ async def _show_vip_details(client,msg,uid):
         await msg.reply_text(translate_ui_text(uid,f"💎 تفاصيل VIP\n\n✅ أنت VIP\n\n📅 {VIP_PLAN_NAMES.get(info['plan'],'?')}\n⏳ {days} يوم\n📆 {exp}"), reply_markup=kb)
     else: await msg.reply_text(translate_ui_text(uid,"💎 VIP\n\n❌ لست VIP\n\n💡 يمكنك الترقية"), reply_markup=kb)
 
-def _daily_timer_text(uid):
-    en = get_user_language(uid) == "en"
-    rec=get_daily_usage(uid)
-    mbase=get_merge_base(uid)
-    mbonus=int(rec.get("merge_bonus",0))
-    mrem=max(0,(mbase+mbonus)-int(rec.get("merge_used",0)))
-
-    interval=max(1,int(settings.get("daily_reward_interval",86400)//3600))
-    unit="hours" if en else "ساعة"
-    message=(
-        f"⏰ تجديد الرصيد\\n\\n"
-        f"💎 رصيد الدمج\\n"
-        f"{mrem:,}\\n\\n"
-        f"🔄 يتجدد كل {interval} {unit}" if not en else
-        f"⏰ Balance renewal\\n\\n"
-        f"💎 Merge balance\\n"
-        f"{mrem:,}\\n\\n"
-        f"🔄 Resets every {interval} {unit}"
-    )
-    return translate_ui_text(uid,message)
-
-
-def _daily_timer_keyboard(uid):
+def _daily_timer_label(uid):
     en=get_user_language(uid)=="en"
     rec=get_daily_usage(uid)
     if rec.get("merge_reset_at",0)>time.time():
         h,m,s=get_time_until_reset(uid,"merge")
-        label=(f"⏳ الوقت المتبقي: {h:02d}:{m:02d}:{s:02d}" if not en else f"⏳ Time remaining: {h:02d}:{m:02d}:{s:02d}")
-    else:
-        label="🟢 جاهز الآن" if not en else "🟢 Ready now"
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton(label,callback_data="acc_daily_timer_refresh")],
-        [InlineKeyboardButton("❌ إغلاق" if not en else "❌ Close",callback_data="close_list")]
-    ])
+        return f"⏳ {h:02d}:{m:02d}:{s:02d}"
+    return "🟢 جاهز الآن" if not en else "🟢 Ready now"
+
+
+async def _live_balance_timer(message,uid):
+    while True:
+        await asyncio.sleep(30)
+        try:
+            rec=get_daily_usage(uid)
+            if rec.get("merge_reset_at",0)<=time.time():
+                await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🟢 جاهز الآن" if get_user_language(uid)!="en" else "🟢 Ready now",callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
+                return
+            await message.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
+        except Exception:
+            return
 
 
 async def _live_daily_timer(message,uid):
@@ -3430,7 +3427,7 @@ async def unified_callback(client,callback):
     if data=="acc_daily_timer_refresh":
         await callback.answer("🔄")
         try:
-            await msg.edit_text(_daily_timer_text(uid),reply_markup=_daily_timer_keyboard(uid))
+            await msg.edit_reply_markup(reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(_daily_timer_label(uid),callback_data="acc_daily_timer_refresh")],[InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)!="en" else "❌ Close",callback_data="close_list")]]))
         except Exception:
             pass
         return
