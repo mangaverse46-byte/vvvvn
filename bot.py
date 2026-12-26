@@ -3728,7 +3728,7 @@ Manga Virus — عالمك للمانجا والمانهوا."""
                 page = 0
         page = max(0, min(page, len(pages) - 1))
 
-        footer = f"\\n\\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\\n\\n📄 الصفحة {page + 1} من {len(pages)}"
+        footer = f"\n\n📄 {page + 1}/{len(pages)}" if get_user_language(uid) == "en" else f"\n\n📄 الصفحة {page + 1} من {len(pages)}"
         nav = []
         if page > 0:
             nav.append(InlineKeyboardButton("⬅️ Previous" if get_user_language(uid) == "en" else "⬅️ السابق", callback_data=f"help_page_{page - 1}"))
