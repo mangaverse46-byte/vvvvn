@@ -2482,6 +2482,19 @@ def create_fav_list_markup(uid):
     kb.append([InlineKeyboardButton(tt,callback_data="toggle_notifications"), InlineKeyboardButton("❌ Close" if en else "❌ إغلاق",callback_data="close_list")])
     return InlineKeyboardMarkup(kb),("Enabled" if n else "Disabled") if en else ("مفعلة" if n else "معطلة"),len(favs)
 
+
+def _favorites_caption(uid, count):
+    en = get_user_language(uid) == "en"
+    enabled = is_notifications_enabled(uid)
+    status = ("🔔 Chapter notifications: ON" if enabled else "🔕 Chapter notifications: OFF") if en else ("🔔 إشعارات الفصول: مفعّلة" if enabled else "🔕 إشعارات الفصول: متوقفة")
+    if count == 0:
+        if en:
+            return "⭐ My Favorites\\n\\nYour library is empty for now.\\nSave any manga using the ⭐ Add to Favorites button and it will appear here.\\n\\n" + status
+        return "⭐ مكتبتي المفضّلة\\n\\n📚 لا توجد أعمال محفوظة حتى الآن.\\nأضف أي مانجا إلى المفضّلة من زر ⭐ إضافة للمفضّلة، وستظهر هنا لتصل إليها بسرعة.\\n\\n" + status
+    if en:
+        return f"⭐ My Favorites ({count})\\n\\n📚 Your saved manga are listed below. Choose a title to open it.\\n\\n{status}"
+    return f"⭐ مكتبتي المفضّلة ({count})\\n\\n📚 هذه الأعمال التي حفظتها. اختر عنواناً لفتح المانجا ومتابعة فصولها.\\n\\n{status}"
+
 async def download_image_bytesio(url,referer=None):
     if not url: return None
     url=clean_url(url)
@@ -3354,14 +3367,18 @@ async def unified_callback(client,callback):
         m,s,c=create_fav_list_markup(uid)
         try: await msg.delete()
         except: pass
-        await send_message_with_image(client,cid,translate_ui_text(uid,f"⭐ المفضلات ({c})\n⚙️ {s}\n\nاختر:"),"favorites_image",m)
+        await send_message_with_image(client,cid,_favorites_caption(uid,c),"favorites_image",m)
         await callback.answer("⭐"); return
 
     if data=="toggle_notifications":
         cur=is_notifications_enabled(uid); set_notifications_enabled(uid,not cur)
         m,s,c=create_fav_list_markup(uid)
-        try: await msg.edit_text(translate_ui_text(uid,f"⭐ ({c})\n⚙️ {s}\n\nاختر:"),reply_markup=m)
-        except: pass
+        caption=_favorites_caption(uid,c)
+        try:
+            await msg.edit_caption(caption=caption,reply_markup=m)
+        except Exception:
+            try: await msg.edit_text(caption,reply_markup=m)
+            except: pass
         await callback.answer("✅" if not cur else "❌"); return
 
     if data=="latest_manga_list":
