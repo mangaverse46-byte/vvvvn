@@ -3615,9 +3615,10 @@ async def search_cmd(client,message,query_override=None):
         # Cycle through Telegram's three supported button colors so adjacent sources differ.
         style = source_styles[index % len(source_styles)]
         rows.append([InlineKeyboardButton(label, callback_data=f"src_{source_code(sid)}", style=style)])
-    rows.append([InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")])
     if not sources:
         await message.reply_text(translate_ui_text(uid, "❌ لا توجد مصادر متاحة حالياً.")); return
+    rows.append([InlineKeyboardButton("🌐 Search all sources" if get_user_language(uid)=="en" else "🌐 بحث في جميع المصادر", callback_data="src_all", style="success")])
+    rows.append([InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق", callback_data="close_list")])
     await send_message_with_image(client, message.chat.id, translate_ui_text(uid, "🔍 اختر المصدر للبحث عن:\n") + query, "sources_image", InlineKeyboardMarkup(rows))
 
 @app.on_message(filters.command("check"))
@@ -3958,7 +3959,8 @@ async def unified_callback(client,callback):
     if data.startswith("sel_") or data.startswith("fav_open_") or data.startswith("latest_"):
         manga_url = None
         if data.startswith("sel_"):
-            _, src, idx = data.split("_"); idx=int(idx)
+            _, src_token, idx = data.split("_", 2); idx=int(idx)
+            src = source_from_code(src_token) or src_token
             results=user_data.get(uid,{}).get("search_results",[])
             if idx>=len(results): return
             item=results[idx]
@@ -4416,6 +4418,58 @@ async def unified_callback(client,callback):
         await msg.reply_text(translate_ui_text(uid,f"🧩 دمج الفصول\n\n📚 {len(chs)} فصل\n🔢 {mmax} حد أقصى\n💳 رصيد: {mr}\n\n📝 أرسل: البداية-النهاية\nمثال: 1-{mmax}\n\n/cancel"), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")]]))
         await callback.answer("⏳"); return
 
+    if data == "src_all":
+        q = user_data.get(uid, {}).get("search_query")
+        if not q:
+            await callback.answer("⚠️", show_alert=True)
+            await safe_edit(msg, "/search")
+            return
+        await callback.answer("⏳")
+        await safe_edit(msg, "🌐 جاري البحث في جميع المصادر..." if get_user_language(uid)=="ar" else "🌐 Searching all sources...")
+        try:
+            sources = await asyncio.to_thread(get_sources, True)
+        except Exception:
+            sources = []
+        async def _search_one_source(source):
+            sid = str(source.get("id") or "")
+            if not sid:
+                return sid, str(source.get("name") or sid), []
+            try:
+                api = await asyncio.to_thread(get_source, sid)
+                found = await asyncio.to_thread(api.search, q)
+                return sid, str(source.get("name") or sid), list(found or [])[:10]
+            except Exception as exc:
+                print(f"Search all sources failed for {sid}: {exc}", flush=True)
+                return sid, str(source.get("name") or sid), []
+        batches = await asyncio.gather(*[_search_one_source(source) for source in sources])
+        combined = []
+        kb = []
+        for sid, source_name, found in batches:
+            for item in found:
+                if not isinstance(item, dict):
+                    continue
+                index = len(combined)
+                combined.append(item)
+                title = str(item.get("title") or "Manga")
+                label = f"📖 {title[:32]} · {source_name[:14]}"
+                kb.append([InlineKeyboardButton(label[:60], callback_data=f"sel_{source_code(sid)}_{index}")])
+        if not combined:
+            try: await msg.delete()
+            except: pass
+            await client.send_message(cid,
+                (f"❌ لم يتم العثور على نتائج في المصادر المتاحة.\n🔎 {q}" if get_user_language(uid)=="ar" else f"❌ No results found in available sources.\n🔎 {q}"),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 بحث جديد" if get_user_language(uid)=="ar" else "🔍 New search", callback_data="main_search")]]))
+            return
+        user_data.setdefault(uid, {})["search_results"] = combined
+        user_data[uid]["source"] = "all"
+        kb.append([InlineKeyboardButton("🔍 بحث جديد" if get_user_language(uid)=="ar" else "🔍 New search", callback_data="main_search"),
+                   InlineKeyboardButton("❌ إغلاق" if get_user_language(uid)=="ar" else "❌ Close", callback_data="close_list")])
+        try: await msg.delete()
+        except: pass
+        caption = (f"✦ نتائج البحث في جميع المصادر ✦\n\n🔎 البحث: {q}\n📚 عدد النتائج: {len(combined)}" if get_user_language(uid)=="ar" else f"✦ Search results from all sources ✦\n\n🔎 Query: {q}\n📚 Results: {len(combined)}")
+        await send_message_with_image(client, cid, caption, "results_image", InlineKeyboardMarkup(kb))
+        return
+
     if data.startswith("src_"):
         src=source_from_code(data[4:]); q=user_data.get(uid,{}).get('search_query')
         if not q: await callback.answer("⚠️",show_alert=True); await safe_edit(msg,"/search"); return
@@ -4441,7 +4495,7 @@ async def unified_callback(client,callback):
         kb=[]
         for i,item in enumerate(res):
             title=str(item.get("title") or "Manga")
-            kb.append([InlineKeyboardButton(f"📖 {title[:45]}",callback_data=f"sel_{src}_{i}")])
+            kb.append([InlineKeyboardButton(f"📖 {title[:45]}",callback_data=f"sel_{source_code(src)}_{i}")])
         kb.append([InlineKeyboardButton("🔍 New search" if get_user_language(uid)=="en" else "🔍 بحث جديد",callback_data="main_search"), InlineKeyboardButton("❌ Close" if get_user_language(uid)=="en" else "❌ إغلاق",callback_data="close_list")])
         try: await msg.delete()
         except: pass
