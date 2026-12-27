@@ -1303,7 +1303,7 @@ DEFAULTS = {
     "allow_parallel_downloads":False,
     "referral_bonus_single":50,"referral_bonus_merge":20,"maintenance_mode": False,
     "button_colors":{"success":"success","danger":"danger","primary":"primary"},
-    "app_message_link":None,"tutorial_video_url":None,
+    "app_message_link":None,"tutorial_video_url":None,"custom_post_buttons":[],
 }
 def load_settings():
     s = dict(DEFAULTS)
@@ -2885,6 +2885,24 @@ def _parse_telegram_post_link(value):
         return int("-100" + match.group(1)), int(match.group(2))
     return None
 
+def _custom_post_button_rows(uid):
+    """Short one-row shortcuts that copy saved Telegram posts into the user's chat."""
+    rows = []
+    items = settings.get("custom_post_buttons", [])
+    if not isinstance(items, list):
+        return rows
+    for item in items[:10]:
+        if not isinstance(item, dict) or not item.get("id") or not item.get("name"):
+            continue
+        name = str(item["name"]).strip()
+        if not name:
+            continue
+        rows.append([InlineKeyboardButton(
+            f"📌 {name[:22]}",
+            callback_data=f"custom_post_{str(item['id'])}",
+        )])
+    return rows
+
 async def build_main_keyboard(uid):
     lang=get_user_language(uid) or "ar"
     if lang == "en":
@@ -2893,6 +2911,7 @@ async def build_main_keyboard(uid):
             [InlineKeyboardButton("🔥 Latest Releases", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ My Library", callback_data="fav_list")],
             [InlineKeyboardButton("👤 My Account", callback_data="my_account"), InlineKeyboardButton("🏷️ Categories", callback_data="main_categories")],
             [InlineKeyboardButton("💬 Help Center", callback_data="help_full"), InlineKeyboardButton("📩 Contact Support", callback_data="complaint_start")],
+            *_custom_post_button_rows(uid),
             [InlineKeyboardButton("🌐 Language", callback_data="change_language")],
         ]
         if settings.get("app_message_link"):
@@ -2906,6 +2925,7 @@ async def build_main_keyboard(uid):
             [InlineKeyboardButton("🔥 أحدث الإصدارات", callback_data="latest_manga_list"), InlineKeyboardButton("⭐ مكتبتي", callback_data="fav_list")],
             [InlineKeyboardButton("👤 حسابي", callback_data="my_account"), InlineKeyboardButton("🏷️ التصنيفات", callback_data="main_categories")],
             [InlineKeyboardButton("💬 مركز المساعدة", callback_data="help_full"), InlineKeyboardButton("📩 تواصل معنا", callback_data="complaint_start")],
+            *_custom_post_button_rows(uid),
             [InlineKeyboardButton("🌐 اللغة", callback_data="change_language")],
         ]
         if settings.get("app_message_link"):
@@ -3186,6 +3206,7 @@ def get_admin_panel_kb():
         [InlineKeyboardButton("💾 النسخ الاحتياطي",callback_data="admin_backup_section"), InlineKeyboardButton("🤖 إدارة البوتات",callback_data="admin_bots_section")],
         [InlineKeyboardButton("⚙️ إعدادات التحميل",callback_data="admin_download_settings")],
         [InlineKeyboardButton("🔗 روابط المستخدمين",callback_data="admin_links_section")],
+        [InlineKeyboardButton("📌 إدارة أزرار المنشورات",callback_data="admin_post_buttons")],
         [InlineKeyboardButton("👮 إدارة المشرفين",callback_data="admin_manage_admins"), InlineKeyboardButton("🎁 المكافآت",callback_data="admin_rewards_section")],
         [InlineKeyboardButton("🎉 إدارة الهدايا",callback_data="admin_gifts_section"), InlineKeyboardButton("🔗 روابط الهدايا",callback_data="admin_gift_links")],
         [InlineKeyboardButton("♻️ تصفير الأرصدة",callback_data="admin_reset_section")],
@@ -3706,6 +3727,35 @@ async def unified_callback(client,callback):
         except Exception:
             await msg.reply_text(
                 "⚠️ تعذر إرسال منشور التطبيق. تأكد أن البوت يستطيع الوصول إلى القناة أو المجموعة التي تحتوي الرابط."
+            )
+        return
+    if data.startswith("custom_post_"):
+        post_id = data[len("custom_post_"):]
+        items = settings.get("custom_post_buttons", [])
+        item = next(
+            (entry for entry in items if isinstance(entry, dict) and str(entry.get("id")) == post_id),
+            None,
+        ) if isinstance(items, list) else None
+        if not item:
+            await callback.answer("⚠️ الزر غير متاح", show_alert=True)
+            return
+        post = _parse_telegram_post_link(item.get("link"))
+        if not post:
+            await callback.answer("⚠️ رابط المنشور غير صالح", show_alert=True)
+            return
+        await callback.answer("⏳ جاري إرسال المنشور")
+        try:
+            # copy_message copies the original media/caption without forwarding attribution.
+            await client.copy_message(
+                chat_id=cid,
+                from_chat_id=post[0],
+                message_id=post[1],
+            )
+        except Exception:
+            await client.send_message(
+                cid,
+                "⚠️ تعذر نسخ المنشور. تأكد أن البوت يستطيع الوصول إلى القناة والمنشور، "
+                "وأن حماية المحتوى لا تمنع النسخ.",
             )
         return
     if data!="check_sub":
@@ -4546,6 +4596,54 @@ async def unified_callback(client,callback):
             try: await msg.edit_text("✦ MANGA VIRUS | CONTROL CENTER ✦\n\nاختر القسم المطلوب:", reply_markup=get_admin_panel_kb())
             except: pass
             return
+        if data=="admin_post_buttons":
+            items = settings.get("custom_post_buttons", [])
+            if not isinstance(items, list):
+                items = []
+            rows = [[InlineKeyboardButton("➕ إضافة زر منشور", callback_data="admin_post_button_add")]]
+            for item in items[:20]:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                label = str(item.get("name") or "زر")[:28]
+                rows.append([InlineKeyboardButton(
+                    f"🗑️ حذف {label}",
+                    callback_data=f"admin_post_button_delete_{str(item['id'])}",
+                )])
+            rows.append([InlineKeyboardButton("🔙 رجوع", callback_data="admin_panel_back"),
+                         InlineKeyboardButton("❌ إغلاق", callback_data="close_list")])
+            await msg.edit_text(
+                f"📌 إدارة أزرار المنشورات\\n\\nعدد الأزرار: {len(items)}\\n"
+                "كل زر ينسخ منشور القناة إلى محادثة المستخدم مباشرةً.",
+                reply_markup=InlineKeyboardMarkup(rows),
+            )
+            await callback.answer("📌")
+            return
+        if data=="admin_post_button_add":
+            user_data[uid] = {"awaiting_custom_post_name": True}
+            await msg.delete()
+            await client.send_message(
+                cid,
+                "✍️ أرسل اسم الزر الذي سيظهر للمستخدمين.\\n\\nللإلغاء أرسل /cancel",
+            )
+            await callback.answer("➕")
+            return
+        if data.startswith("admin_post_button_delete_"):
+            post_id = data[len("admin_post_button_delete_"):]
+            items = settings.get("custom_post_buttons", [])
+            if not isinstance(items, list):
+                items = []
+            updated = [item for item in items if str(item.get("id")) != post_id]
+            settings["custom_post_buttons"] = updated
+            save_settings()
+            await callback.answer("🗑️ تم حذف الزر")
+            await msg.edit_text(
+                "✅ تم حذف الزر من القائمة الرئيسية.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("📌 إدارة أزرار المنشورات", callback_data="admin_post_buttons")],
+                    [InlineKeyboardButton("🔙 رجوع", callback_data="admin_panel_back")],
+                ]),
+            )
+            return
         if data=="admin_links_section":
             app_link = settings.get("app_message_link") or "غير مضاف"
             video_link = settings.get("tutorial_video_url") or "غير مضاف"
@@ -5328,6 +5426,46 @@ async def handle_all_text(client,message):
 
     if not is_admin_any(uid): return
 
+    if user_data.get(uid, {}).get("awaiting_custom_post_name"):
+        name = (message.text or "").strip()
+        if not name or len(name) > 40:
+            await message.reply_text("⚠️ أرسل اسماً من 1 إلى 40 حرفاً.")
+            return
+        user_data[uid] = {"awaiting_custom_post_link": name}
+        await message.reply_text(
+            "🔗 أرسل رابط منشور القناة الذي تريد عرضه عند ضغط الزر.\\n"
+            "مثال: https://t.me/channelname/123\\n\\nللإلغاء أرسل /cancel"
+        )
+        return
+    if user_data.get(uid, {}).get("awaiting_custom_post_link"):
+        name = str(user_data[uid]["awaiting_custom_post_link"])
+        link = (message.text or "").strip()
+        if not _parse_telegram_post_link(link):
+            await message.reply_text(
+                "⚠️ الرابط غير صحيح. أرسل رابط منشور تيليجرام مثل:\\n"
+                "https://t.me/channelname/123 أو https://t.me/c/123456789/123"
+            )
+            return
+        items = settings.get("custom_post_buttons", [])
+        if not isinstance(items, list):
+            items = []
+        if len(items) >= 10:
+            user_data.pop(uid, None)
+            await message.reply_text("⚠️ وصلت إلى الحد الأقصى: 10 أزرار منشورات.")
+            return
+        items.append({
+            "id": secrets.token_hex(4),
+            "name": name,
+            "link": link,
+        })
+        settings["custom_post_buttons"] = items
+        save_settings()
+        user_data.pop(uid, None)
+        await message.reply_text(
+            f"✅ تم حفظ زر «{name}».\\n"
+            "سيظهر للمستخدمين في القائمة الرئيسية فوق زر اللغة."
+        )
+        return
     if user_data.get(uid,{}).get("awaiting_app_message_link"):
         link = message.text.strip()
         if not _parse_telegram_post_link(link):
