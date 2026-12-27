@@ -4612,7 +4612,7 @@ async def unified_callback(client,callback):
             rows.append([InlineKeyboardButton("🔙 رجوع", callback_data="admin_panel_back"),
                          InlineKeyboardButton("❌ إغلاق", callback_data="close_list")])
             await msg.edit_text(
-                f"📌 إدارة أزرار المنشورات\\n\\nعدد الأزرار: {len(items)}\\n"
+                f"📌 إدارة أزرار المنشورات\n\nعدد الأزرار: {len(items)}\n"
                 "كل زر ينسخ منشور القناة إلى محادثة المستخدم مباشرةً.",
                 reply_markup=InlineKeyboardMarkup(rows),
             )
@@ -4623,7 +4623,7 @@ async def unified_callback(client,callback):
             await msg.delete()
             await client.send_message(
                 cid,
-                "✍️ أرسل اسم الزر الذي سيظهر للمستخدمين.\\n\\nللإلغاء أرسل /cancel",
+                "✍️ أرسل اسم الزر الذي سيظهر للمستخدمين.\n\nللإلغاء أرسل /cancel",
             )
             await callback.answer("➕")
             return
@@ -5433,8 +5433,8 @@ async def handle_all_text(client,message):
             return
         user_data[uid] = {"awaiting_custom_post_link": name}
         await message.reply_text(
-            "🔗 أرسل رابط منشور القناة الذي تريد عرضه عند ضغط الزر.\\n"
-            "مثال: https://t.me/channelname/123\\n\\nللإلغاء أرسل /cancel"
+            "🔗 أرسل رابط منشور القناة الذي تريد عرضه عند ضغط الزر.\n"
+            "مثال: https://t.me/channelname/123\n\nللإلغاء أرسل /cancel"
         )
         return
     if user_data.get(uid, {}).get("awaiting_custom_post_link"):
@@ -5442,7 +5442,7 @@ async def handle_all_text(client,message):
         link = (message.text or "").strip()
         if not _parse_telegram_post_link(link):
             await message.reply_text(
-                "⚠️ الرابط غير صحيح. أرسل رابط منشور تيليجرام مثل:\\n"
+                "⚠️ الرابط غير صحيح. أرسل رابط منشور تيليجرام مثل:\n"
                 "https://t.me/channelname/123 أو https://t.me/c/123456789/123"
             )
             return
@@ -5462,7 +5462,7 @@ async def handle_all_text(client,message):
         save_settings()
         user_data.pop(uid, None)
         await message.reply_text(
-            f"✅ تم حفظ زر «{name}».\\n"
+            f"✅ تم حفظ زر «{name}».\n"
             "سيظهر للمستخدمين في القائمة الرئيسية فوق زر اللغة."
         )
         return
