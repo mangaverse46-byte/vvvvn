@@ -3729,6 +3729,10 @@ async def unified_callback(client,callback):
                 "⚠️ تعذر إرسال منشور التطبيق. تأكد أن البوت يستطيع الوصول إلى القناة أو المجموعة التي تحتوي الرابط."
             )
         return
+    if data!="check_sub":
+        is_sub,_=await is_user_subscribed(client,uid)
+        if not is_sub:
+            await callback.answer(translate_ui_text(uid,"⚠️ اشترك أولاً"),show_alert=True); await send_subscription_prompt(client,uid,cid); return
     if data.startswith("custom_post_"):
         post_id = data[len("custom_post_"):]
         items = settings.get("custom_post_buttons", [])
@@ -3758,10 +3762,6 @@ async def unified_callback(client,callback):
                 "وأن حماية المحتوى لا تمنع النسخ.",
             )
         return
-    if data!="check_sub":
-        is_sub,_=await is_user_subscribed(client,uid)
-        if not is_sub:
-            await callback.answer(translate_ui_text(uid,"⚠️ اشترك أولاً"),show_alert=True); await send_subscription_prompt(client,uid,cid); return
     if data == "top_menu":
         await msg.edit_text(
             "🏆 توب بوت\n\nاختر التصنيف الذي تريد عرضه:" if get_user_language(uid) != "en"
