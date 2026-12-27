@@ -1107,14 +1107,22 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
             if converted_row:
                 telethon_buttons.append(converted_row)
 
+    # Upload in parallel chunks. Telethon's send_file uses one worker by default;
+    # upload_file exposes workers explicitly, then the returned InputFile is sent
+    # without uploading the PDF a second time.
+    uploaded_file = await _mtproto_client.upload_file(
+        document,
+        file_name=file_name,
+        workers=4,
+        progress_callback=progress_callback,
+    )
     return await _mtproto_client.send_file(
         entity=int(chat_id),
-        file=document,
+        file=uploaded_file,
         caption=caption,
         force_document=True,
         file_name=file_name,
         parse_mode="html",
-        progress_callback=progress_callback,
         buttons=telethon_buttons,
     )
 
@@ -1130,7 +1138,7 @@ def build_single_pdf_navigation(uid, source, index, total):
         nav.append(InlineKeyboardButton("التالي ➡️", callback_data="pdfnav_next_" + code + "_" + str(index + 1)))
     if nav:
         rows.append(nav)
-    rows.append([InlineKeyboardButton("رجوع إلى قائمة الفصول 📚", callback_data="pdfnav_back_" + code)])
+    rows.append([InlineKeyboardButton("رجوع إلى غلاف المانجا 📚", callback_data="pdfnav_back_" + code)])
     return InlineKeyboardMarkup(rows)
 
 
@@ -4074,10 +4082,17 @@ async def unified_callback(client,callback):
         if not chs: return
         user_data[uid]['page']=pg; m,p2,tot=create_chapters_markup(chs,pg,ident,src,uid)
         base=user_data[uid].get('base_caption'); txt=(base+f"\n\n📄 {p2+1}/{tot}") if base else f"📄 {p2+1}/{tot}"
-        try: await msg.edit_caption(caption=txt,reply_markup=m)
-        except:
-            try: await msg.delete()
-            except: pass
+        try:
+            await msg.edit_caption(caption=txt, reply_markup=m, parse_mode="html")
+        except Exception:
+            # If Telegram rejects the caption edit (for example due to formatting
+            # or caption length), recreate the manga card so the synopsis/quote
+            # and cover are not lost when moving to another chapter-list page.
+            try:
+                await send_cover_message(msg, user_data[uid].get("cover_url"), txt, m)
+                await msg.delete()
+            except Exception:
+                pass
         await callback.answer(f"{p2+1}"); return
 
     if data.startswith("rf_"):
@@ -4131,8 +4146,15 @@ async def unified_callback(client,callback):
         markup, page, total_pages = create_chapters_markup(chapters, info.get("page", 0), info.get("identifier"), source, uid)
         caption = info.get("base_caption") or str(info.get("title") or "قائمة الفصول")
         caption += "\n\n📄 " + str(page + 1) + "/" + str(total_pages)
-        await msg.reply_text(caption, reply_markup=markup)
-        await callback.answer("📚 قائمة الفصول")
+        try:
+            await send_cover_message(msg, info.get("cover_url"), caption, markup)
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+        except Exception:
+            await msg.reply_text(caption, reply_markup=markup, parse_mode="html")
+        await callback.answer("📚 تم الرجوع إلى الغلاف")
         return
 
     if data.startswith("pdfmerge_range_") or data.startswith("pdfmerge_next_"):
