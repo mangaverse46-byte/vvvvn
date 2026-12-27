@@ -1113,7 +1113,6 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
     uploaded_file = await _mtproto_client.upload_file(
         document,
         file_name=file_name,
-        workers=4,
         progress_callback=progress_callback,
     )
     return await _mtproto_client.send_file(
