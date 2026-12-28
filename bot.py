@@ -2851,7 +2851,8 @@ async def _show_manga_by_deeplink(client, cid, uid, src_short, ident):
         async def pdf(ch, progress=None):
             urls = await api.get_chapter_images_async(ch)
             result = await download_images_parallel(
-                urls, client=client, image_progress_callback=progress
+                urls, client=client, concurrency=2,
+                image_progress_callback=progress
             )
             return result
         cover_url = _extract_cover_url(info)
@@ -4061,7 +4062,8 @@ async def unified_callback(client,callback):
             async def pdf(ch,_api=api,_client=client,progress=None):
                 image_urls=await _api.get_chapter_images_async(ch)
                 result = await download_images_parallel(
-                    image_urls, client=_client, image_progress_callback=progress
+                    image_urls, client=_client, concurrency=2,
+                    image_progress_callback=progress
                 )
                 return result
             user_data[uid]={"chapters":chs,"title":title,"identifier":ident,"page":0,"source":src,
@@ -4172,7 +4174,8 @@ async def unified_callback(client,callback):
             async def pdf(ch,_api=api,_c=client,progress=None):
                 urls=await _api.get_chapter_images_async(ch)
                 result = await download_images_parallel(
-                    urls, client=_c, image_progress_callback=progress
+                    urls, client=_c, concurrency=2,
+                    image_progress_callback=progress
                 )
                 return result
             ref=api.BASE
@@ -5316,7 +5319,7 @@ async def handle_all_text(client,message):
             pipeline_error = None
             try:
                 buf = await download_images_parallel(
-                    ordered_chapter_groups(), client=client, concurrency=8,
+                    ordered_chapter_groups(), client=client, concurrency=4,
                     progress_callback=update_merge_download_progress,
                     expected_chapters=count,
                 )
