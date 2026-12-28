@@ -736,6 +736,7 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
         if not expected_images:
             raise RuntimeError("لم يتم توفير أي روابط صور لإنشاء PDF")
 
+    download_started = time.perf_counter()
     timeout = aiohttp.ClientTimeout(total=90, connect=15, sock_read=60)
     request_headers = dict(headers or {})
     request_headers.setdefault(
@@ -878,7 +879,13 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
             for chapter_index, chapter_urls in enumerate(chapter_groups, start=1):
                 await download_one_chapter(chapter_index, chapter_urls)
 
+    download_elapsed = time.perf_counter() - download_started
     downloaded_count = sum(blob is not None for blob in downloaded)
+    print(
+        f"[PDF timing] download_seconds={download_elapsed:.2f} "
+        f"images={downloaded_count}/{expected_images} chapters={chapter_total}",
+        flush=True,
+    )
     if failures or downloaded_count != expected_images:
         summary = (
             f"فشل تنزيل {len(failures)} من أصل {expected_images} صورة "
@@ -917,8 +924,11 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
     ):
         valid.insert(0, cover_blob)
 
+    assembly_started = time.perf_counter()
     try:
-        result = img2pdf.convert(
+        # img2pdf parsing/assembly is CPU-bound; keep it off the bot event loop.
+        result = await asyncio.to_thread(
+            img2pdf.convert,
             *(BytesIO(blob) for blob in valid),
             title="Manga Virus", author="Manga Virus Bot",
             creator="Manga Virus", producer="Manga Virus PDF Engine",
@@ -936,6 +946,12 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
     result = None
     buf.name = "manga.pdf"
     buf.seek(0)
+    assembly_elapsed = time.perf_counter() - assembly_started
+    print(
+        f"[PDF timing] assembly_seconds={assembly_elapsed:.2f} "
+        f"total_seconds={download_elapsed + assembly_elapsed:.2f}",
+        flush=True,
+    )
     print(
         f"[PDF assembly] SUCCESS pages={expected_images} "
         f"chapters={chapter_total} bytes={buf.getbuffer().nbytes}", flush=True,
