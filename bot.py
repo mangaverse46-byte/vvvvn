@@ -887,6 +887,8 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
         print(f"[PDF download] INCOMPLETE: {summary}", flush=True)
         raise RuntimeError(summary + " لن يتم إنشاء PDF ناقص.")
 
+    # Keep only a cheap file-signature check here. Running img2pdf once per
+    # page duplicated the expensive parsing work before the final PDF assembly.
     valid = []
     for position, blob in enumerate(downloaded):
         supported = (
@@ -899,36 +901,21 @@ async def create_pdf_from_images(urls, client=None, headers=None, concurrency=4,
             raise RuntimeError(
                 f"صيغة الصورة غير مدعومة أو الاستجابة ليست صورة: الصفحة {position + 1}"
             )
-        try:
-            img2pdf.convert(BytesIO(blob))
-            valid.append(blob)
-        except Exception as exc:
-            print(
-                f"[PDF validation] FAILED page={position + 1} "
-                f"error={type(exc).__name__}: {exc}", flush=True,
-            )
-            raise RuntimeError(
-                f"الصورة رقم {position + 1} تالفة ولا يمكن إضافتها إلى PDF: {exc}"
-            ) from exc
+        valid.append(blob)
 
     if len(valid) != expected_images:
         raise RuntimeError(
-            f"عدد الصور الصالحة ({len(valid)}) لا يطابق العدد المطلوب ({expected_images})"
+            f"عدد الصور التي تم تنزيلها ({len(valid)}) لا يطابق العدد المطلوب ({expected_images})"
         )
 
     cover_blob = await _get_cached_bdf_cover(client)
-    if cover_blob:
-        try:
-            if (
-                cover_blob.startswith(b"\xff\xd8\xff")
-                or cover_blob.startswith(b"\x89PNG\r\n\x1a\n")
-                or cover_blob.startswith((b"\x00\x00\x00\x0cjP  ", b"\xffO\xffQ"))
-                or cover_blob.startswith((b"II*\x00", b"MM\x00*"))
-            ):
-                img2pdf.convert(BytesIO(cover_blob))
-                valid.insert(0, cover_blob)
-        except Exception as exc:
-            print(f"[PDF cover] ignored invalid optional cover: {exc}", flush=True)
+    if cover_blob and (
+        cover_blob.startswith(b"\xff\xd8\xff")
+        or cover_blob.startswith(b"\x89PNG\r\n\x1a\n")
+        or cover_blob.startswith((b"\x00\x00\x00\x0cjP  ", b"\xffO\xffQ"))
+        or cover_blob.startswith((b"II*\x00", b"MM\x00*"))
+    ):
+        valid.insert(0, cover_blob)
 
     try:
         result = img2pdf.convert(
