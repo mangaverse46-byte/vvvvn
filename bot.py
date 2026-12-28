@@ -1109,12 +1109,15 @@ async def send_pdf_direct(chat_id, document, file_name, caption="", progress_mes
             if converted_row:
                 telethon_buttons.append(converted_row)
 
-    # Upload in parallel chunks. Telethon's send_file uses one worker by default;
-    # upload_file exposes workers explicitly, then the returned InputFile is sent
-    # without uploading the PDF a second time.
+    # Use Telegram's maximum supported 512 KB upload parts. This reduces the
+    # number of upload requests for PDFs while keeping a single upload (no re-upload).
+    document.seek(0)
+    file_size = document.getbuffer().nbytes
     uploaded_file = await _mtproto_client.upload_file(
         document,
         file_name=file_name,
+        file_size=file_size,
+        part_size_kb=512,
         progress_callback=progress_callback,
     )
     return await _mtproto_client.send_file(
