@@ -11,6 +11,9 @@ from urllib.parse import quote, urljoin, unquote
 from aiogram3_runtime import LegacyFilters as filters, make_legacy_app, make_inline_keyboard, create_bot, as_input_file
 import signal
 
+# Shared limit for concurrent manga image downloads.
+_GLOBAL_IMAGE_DOWNLOAD_SEMAPHORE = None
+
 # Load .env before reading any service configuration.
 def _load_env_file_early():
     env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
